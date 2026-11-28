@@ -128,13 +128,16 @@ function drawDryingRoad(light, wetness) {
   plate.restore();
 }
 
-// Small clusters wholly inside the canopy or shrubs, away from the gate and wires.
+// Sample leaf tips and flower heads while keeping trunks, pots and walls fixed.
 const leafClusters = [
   [290,42,60,29], [436,30,63,25], [540,54,41,31], [641,37,53,29],
-  [741,26,53,21], [870,47,48,31], [939,53,27,25],
-  [389,272,40,29], [468,257,39,25], [523,284,28,23],
+  [741,26,53,21], [870,47,48,31], [920,101,55,54], [841,103,30,29],
+  [385,288,49,47], [444,248,52,42], [512,285,53,44],
+  [408,409,51,38], [544,493,40,39],
   [879,341,37,31], [921,370,35,26], [960,324,28,23],
-  [1603,423,36,30], [1635,450,28,24],
+  [1490,483,42,33], [1544,423,55,44], [1621,398,47,57],
+  [133,611,73,63], [39,636,36,44], [32,797,31,57],
+  [203,899,39,41], [310,852,48,49], [1557,733,51,56], [1621,811,48,53],
 ];
 
 function prepareFoliage(atlas) {
@@ -163,7 +166,7 @@ function prepareFoliage(atlas) {
     const layer = document.createElement('canvas');
     layer.width = w;
     layer.height = h;
-    return { x,y,w,h,matte,layer,phase:index*.83 };
+    return { x,y,w,h,matte,layer,phase:index*2.39 };
   });
 }
 
@@ -180,25 +183,31 @@ function refreshLeafLayers() {
 
 function drawFoliage(t) {
   const speed = report?.windSpeed ?? 5;
-  const wind = clamp(speed / 18);
-  const direction = Math.sin((report?.windDirection ?? 250)*Math.PI/180);
-  const gust = .55 + .29*Math.sin(t*.62) + .16*Math.sin(t*1.09+.8);
-  ctx.save();
-  ctx.globalAlpha = .86;
-  for (const { x,y,h,layer,phase } of foliage) {
-    const hanging = y < 110;
+  const wind = clamp(speed / 22);
+  // A visible baseline breeze with stronger motion as forecast wind increases.
+  const strength = 7 + wind*13;
+  const forecastDirection = -Math.sin((report?.windDirection ?? 250)*Math.PI/180);
+  const direction = forecastDirection < 0 ? -1 : 1;
+  for (const { x,y,w,h,layer,phase } of foliage) {
+    const hanging = y < 120;
     const anchorY = hanging ? 0 : h;
-    const flutter = Math.sin(t*1.85-phase) + .23*Math.sin(t*3.2+phase);
-    const sway = wind*(direction*gust*4 + flutter*(.9+gust*2));
-    const shear = (hanging ? sway : -sway)/h;
+    const across = direction > 0 ? x : W-x;
+    const localTime = t-across/670;
+    // Two slow waves vary the length and spacing of the gusts.
+    const gust = smooth(clamp(.48 + .37*Math.sin(localTime*.82)
+      + .24*Math.sin(localTime*1.38+1.1)));
+    const bend = Math.sin(localTime*2.05+phase);
+    const flutter = Math.sin(localTime*4.1+phase)*.13;
+    const sway = strength*(direction*gust*.67 + (bend+flutter)*(.34+gust*.28));
+    const lift = Math.sin(localTime*2.05+phase-.85)*strength*(.10+gust*.09);
     ctx.save();
-    ctx.translate(x,y+anchorY);
-    // The masked leaves bend around their attachment point.
-    ctx.transform(1,0,shear,1,0,0);
-    ctx.drawImage(layer,0,-anchorY);
+    ctx.translate(x+w/2,y+anchorY);
+    // Leaf tips travel farther than the base, with a slight rise and fall.
+    const sign = hanging ? 1 : -1;
+    ctx.transform(1,0,sign*sway/h,1+sign*lift/h,0,0);
+    ctx.drawImage(layer,-w/2,-anchorY);
     ctx.restore();
   }
-  ctx.restore();
 }
 
 function paintRainSky(light) {

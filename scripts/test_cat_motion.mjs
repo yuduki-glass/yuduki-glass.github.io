@@ -12,19 +12,34 @@ const original = JSON.stringify(cats);
 const first = createCatMotion();
 const second = createCatMotion();
 const actions = new Set();
+let firstDistinctAt = Infinity;
 let frameA;
 let frameB;
+let matchingActivePairCount = 0;
 
 for (let i = 0; i <= 18_000; i++) {
   const now = i * 16;
   frameA = first.sample(cats, '2026-11-29T05:00:00+09:00', now);
   frameB = second.sample(cats, '2026-11-29T05:00:00+09:00', now);
-  if (i % 60 === 0) for (const cat of frameA) actions.add(cat.action);
+  if (i % 60 === 0) {
+    for (const cat of frameA) actions.add(cat.action);
+    for (let a = 0; a < frameA.length; a++) {
+      for (let b = a + 1; b < frameA.length; b++) {
+        const rest = ['still', 'sleep', 'lie'];
+        if (!rest.includes(frameA[a].action) && frameA[a].action === frameA[b].action) matchingActivePairCount++;
+      }
+    }
+    if (firstDistinctAt === Infinity && frameA.some(cat => !['still', 'stand', 'look'].includes(cat.action))) {
+      firstDistinctAt = now / 1000;
+    }
+  }
 }
 
 assert.deepEqual(frameA, frameB, 'fixed input and seed must reproduce the same visual choreography');
 assert.equal(JSON.stringify(cats), original, 'visual choreography must not mutate the feed snapshot');
 assert.ok(actions.size >= 7, `expected varied actions over five minutes; got ${[...actions]}`);
+assert.ok(firstDistinctAt <= 35, `expected a visible posture or movement within 35 seconds; got ${firstDistinctAt}`);
+assert.equal(matchingActivePairCount, 0, 'cats should not synchronize on the same active motion in the fixed test run');
 for (let i = 0; i < cats.length; i++) {
   assert.ok(Math.abs(frameA[i].x - cats[i].x) <= .0031, 'walking offset must stay within the local region bound');
   assert.equal(frameA[i].layer, cats[i].layer, 'visual motion must preserve the confirmed layer');
@@ -39,4 +54,4 @@ for (const lockedAction of ['sleep', 'sit', 'sniff', 'crawl', 'groom', 'walk']) 
   }
 }
 
-console.log(JSON.stringify({ pass: true, variedActions: [...actions], feedUnchanged: true, regionBound: .003, explicitActionsPreserved: true }));
+console.log(JSON.stringify({ pass: true, variedActions: [...actions], firstDistinctAtSeconds: firstDistinctAt, matchingActivePairCount, feedUnchanged: true, regionBound: .003, explicitActionsPreserved: true }));

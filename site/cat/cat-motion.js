@@ -20,7 +20,7 @@ export function createCatMotion() {
       const random = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
       actor = {
         x: cat.x, y: cat.y, targetX: cat.x, targetY: cat.y,
-        phase: random() * TAU, random, action: 'still', remaining: 8 + random() * 20,
+        phase: random() * TAU, random, action: 'still', remaining: 5 + random() * 9,
         facing: cat.facing, sourceAction: cat.sourceAction || cat.action,
       };
       actors.set(key, actor);
@@ -34,12 +34,13 @@ export function createCatMotion() {
 
   function choose(actor, others) {
     const candidates = [
-      ['still', 28], ['sit', 20], ['look', 14], ['groom', 12],
-      ['sniff', 9], ['stretch', 5], ['walk', 5], ['sleep', 7],
-      ['stand', 4], ['lie', 4], ['lick', 3], ['yawn', 3],
+      ['still', 12], ['sit', 19], ['look', 4], ['groom', 19],
+      ['sniff', 16], ['stretch', 5], ['walk', 10], ['sleep', 9],
+      ['stand', 3], ['lie', 3], ['lick', 6], ['yawn', 2],
     ];
     const occupied = new Set(others.map(other => other.action));
-    const weighted = candidates.map(([name, weight]) => [name, weight * (occupied.has(name) ? .22 : 1)]);
+    const weighted = candidates.map(([name, weight]) => [name,
+      weight * (occupied.has(name) ? .22 : 1) * (name === actor.action ? .18 : 1)]);
     let draw = actor.random() * weighted.reduce((sum, row) => sum + row[1], 0);
     for (const [name, weight] of weighted) { draw -= weight; if (draw <= 0) return name; }
     return 'still';
@@ -58,7 +59,7 @@ export function createCatMotion() {
     } else {
       actor.remaining -= dt;
       if (actor.remaining <= 0) {
-        actor.action = actor.random() < .34 ? 'still' : choose(actor, others);
+        actor.action = actor.random() < .18 ? 'still' : choose(actor, others);
         actor.remaining = actor.action === 'sleep' || actor.action === 'lie' ? 18 + actor.random() * 55 :
           actor.action === 'still' ? 8 + actor.random() * 24 :
           actor.action === 'walk' ? 2 + actor.random() * 5 : 2 + actor.random() * 9;

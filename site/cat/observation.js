@@ -379,6 +379,12 @@ function drawCat(cat, light) {
   ctx.filter = `brightness(${brightness}) saturate(${1 - .40*light.night - .15*light.day})`;
   ctx.globalAlpha = alpha;
   ctx.drawImage(sprites,frame*128,id*100,128,100,-64*size,-height+2,128*size,height);
+  if (cat.action === 'yawn') {
+    ctx.fillStyle = 'rgba(66,28,32,.9)';
+    ctx.beginPath();
+    ctx.ellipse(51*size,-76*size+2,2*size,2.5*size,0,0,TAU);
+    ctx.fill();
+  }
   ctx.restore();
 }
 

@@ -510,11 +510,14 @@ function render() {
 
 function frame(now) {
   raf = 0;
-  if (paused || document.hidden) return;
-  if (now - previousDraw >= 32) {
-    const step = previous ? Math.min(.1,(now-previous)/1000) : 0;
-    elapsed += step;
-    rain = mix(rain,rainTarget(),1 - Math.exp(-step*2));
+  if (document.hidden) return;
+  const frameInterval = paused ? 250 : 32;
+  if (now - previousDraw >= frameInterval) {
+    const step = !paused && previous ? Math.min(.1,(now-previous)/1000) : 0;
+    if (!paused) {
+      elapsed += step;
+      rain = mix(rain,rainTarget(),1 - Math.exp(-step*2));
+    }
     previous = previousDraw = now;
     render();
   }
@@ -522,7 +525,7 @@ function frame(now) {
 }
 
 function resume() {
-  if (paused || document.hidden || raf) return;
+  if (document.hidden || raf) return;
   previous = 0;
   raf = requestAnimationFrame(frame);
 }
@@ -606,8 +609,7 @@ async function start() {
   ]);
   motion.addEventListener('change', event => {
     paused = event.matches;
-    if (paused) stop();
-    else resume();
+    resume();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stop();

@@ -1,6 +1,7 @@
 import { wetnessAt } from './puddles.js';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
-import { readVisibleCats, pollInterval } from './positions.js?v=2';
+import { readVisibleCats, pollInterval } from './positions.js?v=3';
+import { createCatMotion } from './cat-motion.js?v=1';
 import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=11';
 
 const canvas = document.querySelector('#scene');
@@ -82,6 +83,7 @@ let rain = 0;
 let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
+const catMotion = createCatMotion();
 
 function image(filename) {
   const asset = new Image();
@@ -335,7 +337,7 @@ function occlude(path) {
   ctx.restore();
 }
 
-const poses = { still: 8, sit: 9, sleep: 10, sniff: 11, crawl: 11, groom: 12 };
+const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8 };
 function drawCat(cat, light) {
   const id = cat.sprite;
   const x = cat.x * W;
@@ -346,15 +348,14 @@ function drawCat(cat, light) {
   const crawl = cat.action === 'crawl';
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
   const frame = walk ? Math.floor(elapsed*8.6) % 8 : grooming ? poses.groom :
-    cat.action === 'groom' ? poses.sit : poses[cat.action];
-  const stride = Math.sin(elapsed*TAU*2.15);
-  const bob = walk ? 1.2*stride : cat.action === 'sleep' ? .6*Math.sin(elapsed*2.3) :
-    grooming ? 1.1*Math.sin(elapsed*8.4) : 0;
+    cat.action === 'groom' ? poses.sit : cat.action === 'lick' ? poses.lick :
+    cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sit : poses[cat.action];
+  const bob = cat.bob || 0;
   const height = size*(crawl ? 83 : 100) + bob;
   const alpha = crawl ? .83 : 1;
 
   ctx.save();
-  ctx.translate(Math.round(x), Math.round(y));
+  ctx.translate(Math.round(x), Math.round(y+bob));
   ctx.scale(size, size);
   ctx.scale(mix(1.22,.72,light.day),1);
   ctx.fillStyle = `rgba(43,31,42,${.27*(1-light.night*.6)})`;
@@ -368,8 +369,11 @@ function drawCat(cat, light) {
   ctx.restore();
 
   ctx.save();
-  ctx.translate(Math.round(x),Math.round(y));
+  ctx.translate(Math.round(x),Math.round(y+bob));
   ctx.scale(cat.facing,1);
+  ctx.transform(1,cat.head || 0,cat.tail || 0,1+(cat.breath || 0)+(cat.ear || 0),0,0);
+  if (cat.action === 'stretch') ctx.scale(1.07,.96);
+  if (cat.action === 'yawn') ctx.scale(1.025,.97);
   ctx.imageSmoothingEnabled = false;
   const brightness = mix(.94,.50,light.night) * mix(1,.83,rain) * (crawl ? .8 : 1);
   ctx.filter = `brightness(${brightness}) saturate(${1 - .40*light.night - .15*light.day})`;
@@ -380,7 +384,8 @@ function drawCat(cat, light) {
 
 function drawVisibleCats(light) {
   if (positions.expiresAt <= Date.now()) return;
-  for (const cat of positions.cats) {
+  const visualCats = catMotion.sample(positions.cats, positions.stateAt);
+  for (const cat of visualCats) {
     drawCat(cat, light);
     if (cat.layer === 'behindWall') occlude(distantWall);
     if (cat.layer === 'street' && cat.x > .80) occlude(gardenWall);

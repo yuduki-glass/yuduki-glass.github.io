@@ -47,6 +47,10 @@ jobs:
         working-directory: .
         run: python -B -m unittest discover -s scripts -p 'test_generate_daily_article.py' -v
 
+      - name: Test cat presentation motion
+        working-directory: .
+        run: node scripts/test_cat_motion.mjs
+
       - name: Generate and save daily article
         id: article
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.generate_article)

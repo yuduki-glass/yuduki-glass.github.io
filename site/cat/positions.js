@@ -35,7 +35,8 @@ export function decodeSnapshot(snapshot, now = Date.now()) {
         ![-1, 1].includes(facing) || !actions.has(action) || !layers.has(layer)) continue;
     seen.add(id);
     mapped.push({
-      sprite: spriteById.get(id), x, y, facing, action: action === 'walk' ? 'still' : action, layer,
+      sprite: spriteById.get(id), x, y, facing, action: action === 'walk' ? 'still' : action,
+      sourceAction: action, layer,
     });
   }
   return { status: 'available', stateAt, expiresAt, cats: mapped.sort((a,b) => a.y - b.y) };

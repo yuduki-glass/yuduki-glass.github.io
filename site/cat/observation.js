@@ -1,12 +1,13 @@
 import { wetnessAt } from './puddles.js';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
-import { readVisibleCats, pollInterval } from './positions.js';
+import { readVisibleCats, pollInterval } from './positions.js?v=2';
 import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=11';
 
 const canvas = document.querySelector('#scene');
 const ctx = canvas.getContext('2d', { alpha: false });
 const clock = document.querySelector('#clock');
 const conditions = document.querySelector('#conditions');
+const catStatus = document.querySelector('#cat-status');
 const status = document.querySelector('#status');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -66,7 +67,7 @@ plate.setTransform(scale, 0, 0, canvas.height / H, 0, 0);
 let sprites, scenery, dryRoad, seasonRequested;
 let foliage = [];
 let positionRequest;
-let positions = { expiresAt: 0, cats: [] };
+let positions = { status: 'unavailable', expiresAt: 0, stateAt: null, cats: [] };
 let elapsed = 0;
 let raf = 0;
 let previous = 0;
@@ -390,13 +391,33 @@ function drawVisibleCats(light) {
   }
 }
 
+function setCatStatus(snapshot) {
+  if (snapshot.status === 'error') {
+    catStatus.textContent = '位置フィードの通信または形式エラー';
+    return;
+  }
+  if (snapshot.status !== 'available') {
+    catStatus.textContent = '確認できる新しい保存状態がありません';
+    return;
+  }
+  const asOf = new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  }).format(new Date(snapshot.stateAt));
+  const count = snapshot.cats.length;
+  catStatus.textContent = '区域代表点・状態確定 ' + asOf + '　' +
+    (count ? '観測可能な猫 ' + count + '匹' : '観測可能範囲内に猫はいません');
+}
+
 async function updatePositions() {
   if (document.hidden || positionRequest) return;
   positionRequest = readVisibleCats();
   try {
     positions = await positionRequest;
+    setCatStatus(positions);
   } catch {
-    positions = { expiresAt: 0, cats: [] };
+    positions = { status: 'error', expiresAt: 0, stateAt: null, cats: [] };
+    setCatStatus(positions);
   } finally {
     positionRequest = undefined;
     if (paused) render();

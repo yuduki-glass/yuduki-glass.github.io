@@ -1,14 +1,16 @@
-/**
- * Optional Apps Script web-app entry point for the public cat position feed.
- * Install only in a project with no other HTTP handlers.
- */
+/** Read-only public position feed. This path never advances, commits, or sends. */
 function doGet(e) {
-  let snapshot = null;
-  if (!e?.pathInfo) {
+  const now = Date.now();
+  let snapshot;
+  if (e?.pathInfo) {
+    snapshot = catWebUnavailable_(now);
+  } else {
     try {
       snapshot = catWebReadCommittedPositionFeed_();
-    } catch {
-      // Public callers receive no checkpoint metadata or internal error details.
+    } catch (error) {
+      // Keep internal errors and checkpoint metadata out of the public response.
+      snapshot = catWebUnavailable_(Date.now());
+      console.error('CAT_WEB_POSITION_READ_FAILED ' + String(error).slice(0, 120));
     }
   }
   return ContentService.createTextOutput(JSON.stringify(snapshot))

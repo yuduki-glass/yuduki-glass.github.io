@@ -39,6 +39,7 @@ canvas { display: block; width: 100%; height: auto; }
   background: #191918e8;
 }
 figcaption { padding: 12px 0 4px; color: var(--muted); font-size: .88rem; }
+#cat-status { display: block; margin-top: 4px; }
 .sources { padding: 2px 0 12px; color: var(--muted); font-size: .75rem; }
 .sources summary { cursor: pointer; width: fit-content; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

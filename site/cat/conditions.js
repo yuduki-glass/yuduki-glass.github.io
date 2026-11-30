@@ -1,3 +1,5 @@
+import { forecastSite } from './lighting.js?v=1';
+
 const weekdayFormat = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', weekday: 'short' });
 const clockFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -17,8 +19,8 @@ export function japanClock(date) {
 export const forecastLead = 4*3600000;
 
 const endpoint = 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({
-  latitude: '35.74',
-  longitude: '139.85',
+  latitude: String(forecastSite.latitude),
+  longitude: String(forecastSite.longitude),
   daily: 'sunrise,sunset',
   hourly: 'rain,showers,weather_code,precipitation_probability,temperature_2m,relative_humidity_2m,cloud_cover,wind_speed_10m,wind_direction_10m',
   past_days: '1',

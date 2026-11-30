@@ -1,8 +1,9 @@
+import { sceneLighting, prepareLights } from './lighting.js?v=1';
 import { wetnessAt } from './puddles.js';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=3';
 import { createCatMotion } from './cat-motion.js?v=1';
-import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=11';
+import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=12';
 
 const canvas = document.querySelector('#scene');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -41,18 +42,6 @@ const dryingHollows = [
 ];
 const dampRoad = mask([[1210,624],[1260,633],[1290,689],[1340,778],
   [1450,865],[1560,941],[1035,941],[1034,854],[1045,772],[1138,686]]);
-const lighting = [
-  { hour: 0, day: 0, night: 1, dawn: 0 },
-  { hour: 4.5, day: 0, night: 1, dawn: 0 },
-  { hour: 6.1, day: .63, night: .04, dawn: .65 },
-  { hour: 8, day: .92, night: 0, dawn: .16 },
-  { hour: 11, day: 1, night: 0, dawn: 0 },
-  { hour: 14.5, day: 1, night: 0, dawn: 0 },
-  { hour: 17.25, day: 0, night: 0, dawn: 0 },
-  { hour: 18.45, day: .35, night: .39, dawn: 0 },
-  { hour: 20, day: 0, night: 1, dawn: 0 },
-  { hour: 24, day: 0, night: 1, dawn: 0 },
-];
 // The sheen follows the pavement, widening with the road towards the camera.
 const rainRoad = mask([[1175,562],[1230,565],[1290,681],[1324,753],
   [1411,838],[1570,941],[310,941],[511,798],[666,684],[863,614],[1016,581]]);
@@ -91,22 +80,10 @@ function image(filename) {
   return asset.decode().then(() => asset);
 }
 
-function getLighting(hour) {
-  const index = lighting.findIndex(next => next.hour > hour);
-  const a = lighting[index - 1];
-  const b = lighting[index];
-  const f = smooth((hour - a.hour) / (b.hour - a.hour));
-  return {
-    day: mix(a.day,b.day,f),
-    night: mix(a.night,b.night,f),
-    dawn: mix(a.dawn,b.dawn,f),
-  };
-}
-
 function blendPatch(patch, x, y, light) {
   const width = patch.width;
   const height = patch.height / 3;
-  for (const [band, alpha] of [1, light.day, light.night].entries()) {
+  for (const [band, alpha] of [1, light.day, light.night * (1-light.dusk*.86)].entries()) {
     plate.globalAlpha = alpha;
     plate.drawImage(patch,0,height*band,width,height,x,y,width,height);
   }
@@ -217,8 +194,9 @@ function paintRainSky(light) {
   if (!scenery.sky) return;
   skyPaint.clearRect(0,0,W,rainSky.height);
   const gradient = skyPaint.createLinearGradient(0,0,0,320);
-  gradient.addColorStop(0, light.night > .5 ? '#202834' : '#485361');
-  gradient.addColorStop(1, light.night > .5 ? '#394452' : '#879096');
+  const color = (dark, bright) => `rgb(${dark.map((value,i) => Math.round(mix(value,bright[i],light.day))).join(',')})`;
+  gradient.addColorStop(0,color([32,40,52],[72,83,97]));
+  gradient.addColorStop(1,color([57,68,82],[135,144,150]));
   skyPaint.fillStyle = gradient;
   skyPaint.fillRect(0,0,W,rainSky.height);
   skyPaint.globalCompositeOperation = 'destination-in';
@@ -292,19 +270,17 @@ function paintWetSurfaces(light) {
 function composePlate(light) {
   const raining = rainTarget() > 0;
   if (raining) plate.filter = 'saturate(.62) brightness(.72)';
-  const { atlas, legacy, flowers } = scenery;
-  if (atlas) {
-    plate.drawImage(atlas,0,0,W,H,0,0,W,H);
-    plate.globalAlpha = light.day;
-    plate.drawImage(atlas,0,H,W,H,0,0,W,H);
-    plate.globalAlpha = light.night;
-    plate.drawImage(atlas,0,2*H,W,H,0,0,W,H);
-  } else {
-    plate.drawImage(legacy[0],0,0,W,H);
-    plate.globalAlpha = light.day;
-    plate.drawImage(legacy[1],0,0,W,H);
-    plate.globalAlpha = light.night;
-    plate.drawImage(legacy[2],0,0,W,H);
+  const { flowers, byBand, lightPatches } = scenery;
+  for (const [band, alpha] of [[2,1],[1,light.day],[0,light.dusk*.48]]) {
+    if (alpha < .001) continue;
+    const [image, y] = byBand(band);
+    plate.globalAlpha = alpha;
+    plate.drawImage(image,0,y,W,H,0,0,W,H);
+    const patches = band === 0 ? lightPatches[0] : band === 2 ? lightPatches[1] : [];
+    patches.forEach(({ patch, left, top }, index) => {
+      plate.globalAlpha = alpha*(1-light.sources[index]);
+      plate.drawImage(patch,left,top);
+    });
   }
   plate.globalAlpha = 1;
   if (flowers) blendPatch(flowers,40,538,light);
@@ -319,8 +295,25 @@ function composePlate(light) {
     plate.fillStyle = `rgba(34,47,61,${Math.max(.04, wetness*.18)})`;
     plate.fill(dampRoad);
   }
-  plate.fillStyle = `rgba(252,166,125,${light.dawn*(raining ? .03 : .14)})`;
-  plate.fillRect(0,0,W,H);
+  if (light.dawn + light.dusk > .001) {
+    const x = W*(.5+light.lightFrom*.28);
+    const skyGlow = plate.createRadialGradient(x,270,20,x,270,560);
+    skyGlow.addColorStop(0,`rgba(239,156,142,${light.dawn*.46+light.dusk*.26})`);
+    skyGlow.addColorStop(1,'rgba(127,152,205,0)');
+    plate.save();
+    if (scenery.sky) {
+      skyPaint.clearRect(0,0,W,340);
+      skyPaint.fillStyle = skyGlow;
+      skyPaint.fillRect(0,0,W,340);
+      skyPaint.globalCompositeOperation = 'destination-in';
+      skyPaint.drawImage(scenery.sky,0,0,W,340);
+      skyPaint.globalCompositeOperation = 'source-over';
+      plate.drawImage(rainSky,0,0);
+    }
+    plate.fillStyle = `rgba(155,165,219,${light.dawn*.07})`;
+    plate.fillRect(0,0,W,H);
+    plate.restore();
+  }
   plate.fillStyle = `rgba(49,67,92,${rain*.23})`;
   plate.fillRect(0,0,W,H);
   refreshLeafLayers();
@@ -360,7 +353,7 @@ function drawCat(cat, light) {
   ctx.scale(mix(1.22,.72,light.day),1);
   ctx.fillStyle = `rgba(43,31,42,${.27*(1-light.night*.6)})`;
   ctx.beginPath();
-  ctx.ellipse(-13*(1-light.day),2,43,6,-.08,0,TAU);
+  ctx.ellipse(-light.lightFrom*14*light.lowSun*light.day,2,43,6,-.08,0,TAU);
   ctx.fill();
   ctx.fillStyle = 'rgba(24,19,26,.25)';
   ctx.beginPath();
@@ -435,30 +428,6 @@ async function updatePositions() {
   }
 }
 
-function lightingEffects(light) {
-  if (light.night < .23) return;
-  const intensity = smooth(clamp((light.night-.23)/.62));
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  for (const [x,y,rx,ry,a] of [[190,372,107,142,.20],[1203,366,86,70,.17],
-    [1175,602,105,43,.13],[1056,442,30,20,.16],[1210,683,105,11,.13]]) {
-    ctx.save();
-    ctx.translate(x,y);
-    ctx.scale(rx,ry);
-    const glow = ctx.createRadialGradient(0,0,.02,0,0,1);
-    const hour = nowInJapan.minute/60;
-    const isWindow = y < 500;
-    const afterBedtime = hour >= (x < 400 ? 22 : 23) || hour < (x < 400 ? 5.5 : 6.5);
-    const output = isWindow && afterBedtime ? .18 : 1;
-    glow.addColorStop(0,`rgba(255,163,72,${a*intensity*output})`);
-    glow.addColorStop(1,'rgba(255,140,45,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(-1,-1,2,2);
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
 function weather(t) {
   if (rain < .01) return;
   ctx.save();
@@ -492,15 +461,8 @@ function weather(t) {
 function render() {
   const minute = nowInJapan.minute;
   if (minute !== gradeMinute || Math.abs(rain-lastRain) > .025) {
-    const hour = minute / 60;
-    const sun = report?.date === nowInJapan.date ? report : null;
-    // Map actual sunrise and sunset onto the existing artwork's light curve.
-    const mappedHour = sun
-      ? hour < sun.sunrise ? mix(0, 6.1, hour / sun.sunrise)
-        : hour < sun.sunset ? mix(6.1, 17.25, (hour-sun.sunrise)/(sun.sunset-sun.sunrise))
-          : mix(17.25, 20, clamp((hour-sun.sunset) / .92))
-      : hour;
-    currentLight = getLighting(mappedHour);
+    const forecastTime = Date.parse(`${nowInJapan.date}T${nowInJapan.label}:00+09:00`);
+    currentLight = sceneLighting(forecastTime, report);
     gradeMinute = minute;
     lastRain = rain;
     composePlate(currentLight);
@@ -510,7 +472,6 @@ function render() {
   drawClouds(elapsed,currentLight);
   if (!paused) drawFoliage(elapsed);
   drawVisibleCats(currentLight);
-  lightingEffects(currentLight);
   weather(elapsed);
 }
 
@@ -585,7 +546,13 @@ async function loadSeason(season) {
     image(`./art/sky-${base}.webp`),
     season === 'rainy' ? image('./art/hydrangea.webp') : null,
   ]);
-  return { atlas, sky, flowers };
+  return prepareScenery({ atlas, sky, flowers });
+}
+
+function prepareScenery(scenery) {
+  const { atlas, legacy } = scenery;
+  const byBand = band => atlas ? [atlas, H*band] : [legacy[band],0];
+  return { ...scenery, byBand, lightPatches:prepareLights(byBand,W,H) };
 }
 
 function refreshSeason() {
@@ -607,7 +574,7 @@ async function start() {
   const season = seasonFor(japanClock(new Date(Date.now()+forecastLead)).date);
   seasonRequested = season;
   [scenery, sprites, dryRoad] = await Promise.all([
-    loadSeason(season).catch(async () => ({
+    loadSeason(season).catch(async () => prepareScenery({
       legacy: await Promise.all(['alley','day','night'].map(name => image(`./art/${name}.webp`))),
     })),
     image('./art/cats.webp'),

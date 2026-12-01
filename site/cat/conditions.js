@@ -73,14 +73,16 @@ export async function fetchConditions(now = new Date()) {
   if (![code,temperature,rain,showers].every(Number.isFinite)) {
     throw new Error('Four-hour forecast is incomplete');
   }
-  // Hourly rain totals are timestamped at the end of each interval.
-  const recentRain = hours.flatMap((end,index) => {
+  // Hourly totals refer to the interval ending at each timestamp.
+  const roadHours = hours.flatMap((end,index) => {
     const rain = hourly.rain?.[index], showers = hourly.showers?.[index];
-    return end <= forecastAt && forecastAt-end < 8*3600000 &&
-      Number.isFinite(rain) && Number.isFinite(showers) && rain+showers > 0
-      ? [{end,amount:rain+showers}] : [];
+    if (!Number.isFinite(end) || end-3600000 >= forecastAt || forecastAt-end > 18*3600000) return [];
+    const weatherAt = field => Number.isFinite(hourly[field]?.[index]) ? hourly[field][index] : undefined;
+    return [{ end, amount:Number.isFinite(rain) && Number.isFinite(showers) ? rain+showers : 0,
+      temperature:weatherAt('temperature_2m'), humidity:weatherAt('relative_humidity_2m'),
+      windSpeed:weatherAt('wind_speed_10m'), cloudCover:weatherAt('cloud_cover') }];
   });
-  return { date:forecast.date, time:forecast.label, forecastAt, recentRain,
+  return { date:forecast.date, time:forecast.label, forecastAt, roadHours,
     sunrise:hourOf(sunrise), sunset:hourOf(sunset), code, temperature, humidity,
     precipitationProbability, rain, showers, cloudCover:interpolate('cloud_cover'),
     windSpeed:interpolate('wind_speed_10m'), windDirection:hourly.wind_direction_10m?.[nearest] };

@@ -1,9 +1,9 @@
 import { sceneLighting, prepareLights } from './lighting.js?v=1';
-import { wetnessAt } from './puddles.js';
+import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=3';
 import { createCatMotion } from './cat-motion.js?v=1';
-import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=12';
+import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=13';
 
 const canvas = document.querySelector('#scene');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -35,13 +35,6 @@ const carportPost = mask([[656,310],[677,318],[679,659],[658,663]]);
 const gardenWall = mask([[1420,515],[1672,515],[1672,941],[1548,890],[1411,821]]);
 const distantWall = mask([[1262,488],[1298,485],[1314,476],[1330,490],
   [1350,504],[1355,642],[1321,645],[1295,629],[1256,608]]);
-const dryingHollows = [
-  [1252,679,117,21,.22],
-  [1194,726,170,25,.1],
-  [1339,861,230,67,0],
-];
-const dampRoad = mask([[1210,624],[1260,633],[1290,689],[1340,778],
-  [1450,865],[1560,941],[1035,941],[1034,854],[1045,772],[1138,686]]);
 // The sheen follows the pavement, widening with the road towards the camera.
 const rainRoad = mask([[1175,562],[1230,565],[1290,681],[1324,753],
   [1411,838],[1570,941],[310,941],[511,798],[666,684],[863,614],[1016,581]]);
@@ -88,24 +81,6 @@ function blendPatch(patch, x, y, light) {
     plate.drawImage(patch,0,height*band,width,height,x,y,width,height);
   }
   plate.globalAlpha = 1;
-}
-
-function drawDryingRoad(light, wetness) {
-  if (!dryRoad || wetness >= 1) return;
-  const dry = new Path2D();
-  dry.rect(1020,657,537,283);
-  for (const [x,y,rx,ry,cutoff] of dryingHollows) {
-    if (wetness <= cutoff) continue;
-    const size = Math.sqrt((wetness-cutoff)/(1-cutoff));
-    dry.moveTo(x+rx*size,y);
-    dry.ellipse(x,y,rx*size,ry*size,0,0,TAU);
-    dry.closePath();
-  }
-  // Reveal the original reflections only inside the shrinking hollows.
-  plate.save();
-  plate.clip(dry,'evenodd');
-  blendPatch(dryRoad,1020,657,light);
-  plate.restore();
 }
 
 // Sample leaf tips and flower heads while keeping trunks, pots and walls fixed.
@@ -205,9 +180,10 @@ function paintRainSky(light) {
   plate.drawImage(rainSky,0,0);
 }
 
-function paintRainRoad(light) {
+function paintRainRoad(light, wetness) {
   plate.save();
   plate.clip(rainRoad);
+  plate.globalAlpha = wetness;
   const sheen = plate.createLinearGradient(0,565,0,H);
   const daylight = 1-light.night*.64;
   sheen.addColorStop(0,'rgba(183,203,221,.14)');
@@ -270,12 +246,24 @@ function paintWetSurfaces(light) {
 function composePlate(light) {
   const raining = rainTarget() > 0;
   if (raining) plate.filter = 'saturate(.62) brightness(.72)';
-  const { flowers, byBand, lightPatches } = scenery;
+  const wetness = roadMoisture(report);
+  const gloss = smooth(wetness);
+  const { flowers, byBand, lightPatches, matteRoad } = scenery;
   for (const [band, alpha] of [[2,1],[1,light.day],[0,light.dusk*.48]]) {
     if (alpha < .001) continue;
     const [image, y] = byBand(band);
     plate.globalAlpha = alpha;
     plate.drawImage(image,0,y,W,H,0,0,W,H);
+    if (dryRoad) {
+      const height = dryRoad.height/3;
+      plate.globalAlpha = alpha*(1-gloss*.92);
+      plate.drawImage(dryRoad,0,height*band,dryRoad.width,height,1020,657,dryRoad.width,height);
+    }
+    plate.save();
+    plate.clip(rainRoad);
+    plate.globalAlpha = alpha*(1-gloss*.92);
+    plate.drawImage(matteRoad[band],0,matteRoadTop);
+    plate.restore();
     const patches = band === 0 ? lightPatches[0] : band === 2 ? lightPatches[1] : [];
     patches.forEach(({ patch, left, top }, index) => {
       plate.globalAlpha = alpha*(1-light.sources[index]);
@@ -284,16 +272,15 @@ function composePlate(light) {
   }
   plate.globalAlpha = 1;
   if (flowers) blendPatch(flowers,40,538,light);
-  const wetness = wetnessAt(report && {...report, sampledAt:report.forecastAt}, report?.forecastAt, raining);
-  drawDryingRoad(light, raining ? 0 : wetness);
   plate.filter = 'none';
   if (raining) {
     paintRainSky(light);
-    paintRainRoad(light);
     paintWetSurfaces(light);
-  } else if (wetness > 0) {
-    plate.fillStyle = `rgba(34,47,61,${Math.max(.04, wetness*.18)})`;
-    plate.fill(dampRoad);
+  }
+  if (wetness > .01) {
+    plate.fillStyle = `rgba(20,31,47,${wetness*.17})`;
+    plate.fill(rainRoad);
+    paintRainRoad(light,gloss*(raining ? .8 : .42));
   }
   if (light.dawn + light.dusk > .001) {
     const x = W*(.5+light.lightFrom*.28);
@@ -552,7 +539,7 @@ async function loadSeason(season) {
 function prepareScenery(scenery) {
   const { atlas, legacy } = scenery;
   const byBand = band => atlas ? [atlas, H*band] : [legacy[band],0];
-  return { ...scenery, byBand, lightPatches:prepareLights(byBand,W,H) };
+  return { ...scenery, byBand, lightPatches:prepareLights(byBand,W,H), matteRoad:prepareMatteRoad(byBand) };
 }
 
 function refreshSeason() {

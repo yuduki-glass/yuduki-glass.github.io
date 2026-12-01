@@ -17,6 +17,11 @@ const W = 1672;
 const H = 941;
 const TAU = Math.PI * 2;
 const scale = canvas.width / W;
+let catDisplayScale = 1;
+new ResizeObserver(([entry]) => {
+  // Recover some silhouette detail when the whole scene fits a narrow screen.
+  catDisplayScale = mix(1.24, 1, clamp((entry.contentRect.width - 360) / 360));
+}).observe(canvas);
 const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
 const mix = (a, b, f) => a + (b - a) * f;
 const smooth = n => n * n * (3 - 2 * n);
@@ -323,7 +328,7 @@ function drawCat(cat, light) {
   const x = cat.x * W;
   const y = cat.y * H;
   const depth = cat.layer === 'wall' ? .79 : clamp((cat.y - .59) / .29);
-  const size = mix(.52, 1.07, depth) * (id === 2 ? 1.15 : 1);
+  const size = mix(.52, 1.07, depth) * (id === 2 ? 1.15 : 1) * catDisplayScale;
   const walk = cat.action === 'walk';
   const crawl = cat.action === 'crawl';
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
@@ -355,8 +360,12 @@ function drawCat(cat, light) {
   if (cat.action === 'stretch') ctx.scale(1.07,.96);
   if (cat.action === 'yawn') ctx.scale(1.025,.97);
   ctx.imageSmoothingEnabled = false;
-  const brightness = mix(.94,.50,light.night) * mix(1,.83,rain) * (crawl ? .8 : 1);
-  ctx.filter = `brightness(${brightness}) saturate(${1 - .40*light.night - .15*light.day})`;
+  const brightness = mix(.94,.76,light.night) * mix(1,.83,rain) * (crawl ? .8 : 1);
+  // Lift deep fur shadows and keep a narrow edge in the scene's cool night light.
+  const nightEdge = light.night > .02
+    ? ` contrast(${mix(1,.84,light.night)}) drop-shadow(0 0 1.65px rgba(157,171,201,${light.night * .58}))`
+    : '';
+  ctx.filter = `brightness(${brightness}) saturate(${1 - .40*light.night - .15*light.day})${nightEdge}`;
   ctx.globalAlpha = alpha;
   ctx.drawImage(sprites,frame*128,id*100,128,100,-64*size,-height+2,128*size,height);
   if (cat.action === 'yawn') {
@@ -369,8 +378,14 @@ function drawCat(cat, light) {
 }
 
 function drawVisibleCats(light) {
-  if (positions.expiresAt <= Date.now()) return;
-  const visualCats = catMotion.sample(positions.cats, positions.stateAt);
+  if (positions.expiresAt <= Date.now()) {
+    if (positions.status === 'available') {
+      positions = { ...positions, status: 'unavailable', cats: [] };
+      setCatStatus(positions);
+    }
+    return;
+  }
+  const visualCats = catMotion.sample(positions.cats, positions.stateAt, elapsed * 1000);
   for (const cat of visualCats) {
     drawCat(cat, light);
     if (cat.layer === 'behindWall') occlude(distantWall);

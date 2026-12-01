@@ -1,4 +1,4 @@
-import { sceneLighting, prepareLights } from './lighting.js?v=1';
+import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=2';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=3';
@@ -20,7 +20,7 @@ const scale = canvas.width / W;
 let catDisplayScale = 1;
 new ResizeObserver(([entry]) => {
   // Recover some silhouette detail when the whole scene fits a narrow screen.
-  catDisplayScale = mix(1.24, 1, clamp((entry.contentRect.width - 360) / 360));
+  catDisplayScale = mix(1.08, 1, clamp((entry.contentRect.width - 360) / 360));
 }).observe(canvas);
 const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
 const mix = (a, b, f) => a + (b - a) * f;
@@ -322,6 +322,11 @@ function occlude(path) {
   ctx.restore();
 }
 
+const catFrame = document.createElement('canvas');
+catFrame.width = 128;
+catFrame.height = 100;
+const catPaint = catFrame.getContext('2d');
+
 const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8 };
 function drawCat(cat, light) {
   const id = cat.sprite;
@@ -337,17 +342,17 @@ function drawCat(cat, light) {
     cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sit : poses[cat.action];
   const bob = cat.bob || 0;
   const height = size*(crawl ? 83 : 100) + bob;
+  const illumination = catLighting(x, y, light, report);
   const alpha = crawl ? .83 : 1;
 
   ctx.save();
-  ctx.translate(Math.round(x), Math.round(y+bob));
+  ctx.translate(Math.round(x), Math.round(y));
   ctx.scale(size, size);
-  ctx.scale(mix(1.22,.72,light.day),1);
-  ctx.fillStyle = `rgba(43,31,42,${.27*(1-light.night*.6)})`;
+  ctx.fillStyle = `rgba(43,31,42,${illumination.cast})`;
   ctx.beginPath();
-  ctx.ellipse(-light.lightFrom*14*light.lowSun*light.day,2,43,6,-.08,0,TAU);
+  ctx.ellipse(-illumination.shadowFrom,2,43,6,-.08,0,TAU);
   ctx.fill();
-  ctx.fillStyle = 'rgba(24,19,26,.25)';
+  ctx.fillStyle = `rgba(12,15,22,${illumination.contact})`;
   ctx.beginPath();
   ctx.ellipse(0,0,37,4,0,0,TAU);
   ctx.fill();
@@ -360,14 +365,20 @@ function drawCat(cat, light) {
   if (cat.action === 'stretch') ctx.scale(1.07,.96);
   if (cat.action === 'yawn') ctx.scale(1.025,.97);
   ctx.imageSmoothingEnabled = false;
-  const brightness = mix(.94,.76,light.night) * mix(1,.83,rain) * (crawl ? .8 : 1);
-  // Lift deep fur shadows and keep a narrow edge in the scene's cool night light.
-  const nightEdge = light.night > .02
-    ? ` contrast(${mix(1,.84,light.night)}) drop-shadow(0 0 1.65px rgba(157,171,201,${light.night * .58}))`
-    : '';
-  ctx.filter = `brightness(${brightness}) saturate(${1 - .40*light.night - .15*light.day})${nightEdge}`;
+  catPaint.clearRect(0,0,128,100);
+  catPaint.drawImage(sprites,frame*128,id*100,128,100,0,0,128,100);
+  catPaint.save();
+  catPaint.globalCompositeOperation = 'source-atop';
+  const direction = illumination.directional*cat.facing;
+  const shading = catPaint.createLinearGradient(direction < 0 ? 128 : 0,100,direction < 0 ? 0 : 128,0);
+  shading.addColorStop(0, `rgba(35,55,90,${illumination.cool + Math.abs(direction)*.55})`);
+  shading.addColorStop(1, `rgba(207,141,84,${illumination.warm})`);
+  catPaint.fillStyle = shading;
+  catPaint.fillRect(0,0,128,100);
+  catPaint.restore();
+  ctx.filter = `saturate(${illumination.saturation}) contrast(${illumination.contrast}) brightness(${illumination.exposure})`;
   ctx.globalAlpha = alpha;
-  ctx.drawImage(sprites,frame*128,id*100,128,100,-64*size,-height+2,128*size,height);
+  ctx.drawImage(catFrame,-64*size,-height+2,128*size,height);
   if (cat.action === 'yawn') {
     ctx.fillStyle = 'rgba(66,28,32,.9)';
     ctx.beginPath();

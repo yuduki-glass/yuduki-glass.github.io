@@ -53,6 +53,7 @@ export function sceneLighting(timestamp, weather) {
   const predawn = 1-fade(4*60+15,5*60,minute);
   sources.push(street, street*(1-Math.max(late,predawn)*.86));
   return {
+    cloudCover,
     day: daylight,
     night: 1-daylight,
     dawn: morning ? twilight*skyInColor : 0,
@@ -124,4 +125,48 @@ export function prepareLights(sourceForBand, width, height) {
       return { patch, left, top };
     });
   });
+}
+
+const emitters = [[152,354],[1056,445],[1198,457],[1411,350],[1204,372],[1438,378]];
+// Soft shade from the carport and the foreground wall in scene coordinates.
+const shelter = [[628,588,220,118,.72],[1490,723,155,250,.57]];
+
+export function catLighting(x, y, light, weather) {
+  const cloud = light.cloudCover;
+  const rain = weather?.code >= 51;
+  const diffuse = rain ? .92 : Math.max(cloud, [45,48].includes(weather?.code) ? .84 : 0);
+  const twilight = light.dawn + light.dusk;
+  let shade = 0;
+  for (const [cx,cy,rx,ry,amount] of shelter) {
+    shade = Math.max(shade, amount*(1-fade(.04,1,((x-cx)/rx)**2+((y-cy)/ry)**2)));
+  }
+  let local = 0, localDirection = 0;
+  sources.forEach((regions, index) => {
+    const dimmer = light.sources[index];
+    if (!dimmer) return;
+    let footprint = 0;
+    for (const [cx,cy,rx,ry,intensity] of regions) {
+      footprint = Math.max(footprint, intensity*(1-fade(.18,1,((x-cx)/rx)**2+((y-cy)/ry)**2)));
+    }
+    const [sx,sy] = emitters[index];
+    const distance = Math.hypot(sx-x, sy-y);
+    const contribution = dimmer*footprint/(1+(distance/480)**2)*(1-.45*shade);
+    local += contribution;
+    localDirection += contribution*(sx-x)/Math.max(1,distance);
+  });
+  local = clamp(local);
+  const sun = light.day*(1-diffuse)*(1-shade);
+  const directional = light.lightFrom*(sun*.14 + twilight*.12) + localDirection*.30;
+  const ambient = (.28+.56*light.day+.11*twilight)*(1-shade*(.20+.23*sun));
+  return {
+    exposure: (ambient+local*.19)*(rain ? .78 : 1-.14*diffuse),
+    saturation: .63+.27*light.day-.18*diffuse,
+    contrast: 1-.12*diffuse*light.day,
+    cool: light.night*(1-.8*local)*.24+diffuse*.045,
+    warm: twilight*.27+local*.37,
+    directional,
+    shadowFrom: light.lightFrom*sun*light.lowSun*15 + localDirection*9,
+    cast: sun*.16 + local*.10,
+    contact: .25-.08*diffuse,
+  };
 }

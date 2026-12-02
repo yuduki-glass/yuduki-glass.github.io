@@ -1,4 +1,4 @@
-import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=2';
+import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=3';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=3';
@@ -374,6 +374,11 @@ function drawCat(cat, light) {
   shading.addColorStop(0, `rgba(35,55,90,${illumination.cool + Math.abs(direction)*.55})`);
   shading.addColorStop(1, `rgba(207,141,84,${illumination.warm})`);
   catPaint.fillStyle = shading;
+  catPaint.fillRect(0,0,128,100);
+  const skyReflection = catPaint.createLinearGradient(0,0,0,100);
+  skyReflection.addColorStop(0, `rgba(113,132,163,${illumination.skyFill*.54})`);
+  skyReflection.addColorStop(1,'rgba(113,132,163,0)');
+  catPaint.fillStyle = skyReflection;
   catPaint.fillRect(0,0,128,100);
   catPaint.restore();
   ctx.filter = `saturate(${illumination.saturation}) contrast(${illumination.contrast}) brightness(${illumination.exposure})`;

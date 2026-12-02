@@ -157,13 +157,17 @@ export function catLighting(x, y, light, weather) {
   local = clamp(local);
   const sun = light.day*(1-diffuse)*(1-shade);
   const directional = light.lightFrom*(sun*.14 + twilight*.12) + localDirection*.30;
+  // Shelter blocks directional light more than broad skylight. Keep indirect
+  // night illumination on upward surfaces, including in the carport.
   const ambient = (.28+.56*light.day+.11*twilight)*(1-shade*(.20+.23*sun));
+  const skyFill = light.night*(1-.32*shade)*(1-.35*diffuse);
   return {
-    exposure: (ambient+local*.19)*(rain ? .78 : 1-.14*diffuse),
+    exposure: (ambient+local*.19+skyFill*.095)*(rain ? .78 : 1-.14*diffuse),
     saturation: .63+.27*light.day-.18*diffuse,
     contrast: 1-.12*diffuse*light.day,
     cool: light.night*(1-.8*local)*.24+diffuse*.045,
     warm: twilight*.27+local*.37,
+    skyFill,
     directional,
     shadowFrom: light.lightFrom*sun*light.lowSun*15 + localDirection*9,
     cast: sun*.16 + local*.10,

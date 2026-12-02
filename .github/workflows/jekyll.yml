@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       generate_article:
-        description: 'Generate daily AI article (false = build/deploy only)'
+        description: 'Opt in to legacy Gemini fallback (normally leave off; AI速報 uses Gmail)'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
 
       - name: Generate and save daily article
         id: article
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.generate_article)
+        if: github.event_name == 'workflow_dispatch' && inputs.generate_article
         working-directory: .
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

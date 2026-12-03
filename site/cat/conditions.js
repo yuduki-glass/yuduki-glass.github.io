@@ -18,6 +18,12 @@ export function japanClock(date) {
 
 export const forecastLead = 4*3600000;
 
+const cacheKey = 'nekokisho.weather.open-meteo.v1';
+const maxCacheAge = 2 * 60 * 60 * 1000;
+const source = 'Open-Meteo';
+
+export const weatherRefreshInterval = 5 * 60 * 1000;
+
 const endpoint = 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({
   latitude: String(forecastSite.latitude),
   longitude: String(forecastSite.longitude),
@@ -41,12 +47,14 @@ export function weatherLabel(code) {
 const localTime = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/;
 const hourOf = value => Number(value.slice(11,13)) + Number(value.slice(14,16))/60;
 
-export async function fetchConditions(now = new Date()) {
-  const forecastAt = now.getTime() + forecastLead;
+export function decodeConditions(payload, { targetAt, fetchedAt }) {
+  const forecastAt = targetAt;
   const forecast = japanClock(new Date(forecastAt));
-  const response = await fetch(endpoint, { signal: AbortSignal.timeout(10000), cache: 'no-store' });
-  if (!response.ok) throw new Error(`Weather HTTP ${response.status}`);
-  const { daily, hourly } = await response.json();
+  const { daily, hourly } = payload ?? {};
+  if (!Array.isArray(daily?.time) || !Array.isArray(hourly?.time) || hourly.time.length > 96 ||
+      hourly.time.some(value => typeof value !== 'string' || !localTime.test(value))) {
+    throw new Error('invalid_payload');
+  }
   const dayIndex = daily?.time?.indexOf(forecast.date);
   const sunrise = daily?.sunrise?.[dayIndex];
   const sunset = daily?.sunset?.[dayIndex];
@@ -55,8 +63,8 @@ export async function fetchConditions(now = new Date()) {
   const earlier = later > 0 && hours[later] !== forecastAt ? later-1 : later;
   if (later < 0 || ![sunrise,sunset].every(time => localTime.test(time) && time.startsWith(forecast.date)) ||
       hourOf(sunrise) >= hourOf(sunset) || !Number.isFinite(hours[earlier]) ||
-      forecastAt < hours[earlier] || hours[later]-hours[earlier] > 3600000) {
-    throw new Error('Four-hour forecast is unavailable');
+      forecastAt < hours[earlier] || (earlier !== later && hours[later]-hours[earlier] !== 3600000)) {
+    throw new Error('no_target_hour');
   }
   const weight = earlier === later ? 0 : (forecastAt-hours[earlier])/(hours[later]-hours[earlier]);
   const nearest = weight < .5 ? earlier : later;
@@ -71,18 +79,19 @@ export async function fetchConditions(now = new Date()) {
   const rain = hourly.rain?.[later];
   const showers = hourly.showers?.[later];
   if (![code,temperature,rain,showers].every(Number.isFinite)) {
-    throw new Error('Four-hour forecast is incomplete');
+    throw new Error('incomplete_target');
   }
   // Hourly totals refer to the interval ending at each timestamp.
   const roadHours = hours.flatMap((end,index) => {
     const rain = hourly.rain?.[index], showers = hourly.showers?.[index];
     if (!Number.isFinite(end) || end-3600000 >= forecastAt || forecastAt-end > 18*3600000) return [];
     const weatherAt = field => Number.isFinite(hourly[field]?.[index]) ? hourly[field][index] : undefined;
-    return [{ end, amount:Number.isFinite(rain) && Number.isFinite(showers) ? rain+showers : 0,
+    if (!Number.isFinite(rain) || !Number.isFinite(showers)) return [];
+    return [{ end, amount:rain+showers,
       temperature:weatherAt('temperature_2m'), humidity:weatherAt('relative_humidity_2m'),
       windSpeed:weatherAt('wind_speed_10m'), cloudCover:weatherAt('cloud_cover') }];
   });
-  return { date:forecast.date, time:forecast.label, forecastAt, roadHours,
+  return { date:forecast.date, time:forecast.label, forecastAt, fetchedAt, source, roadHours,
     sunrise:hourOf(sunrise), sunset:hourOf(sunset), code, temperature, humidity,
     precipitationProbability, rain, showers, cloudCover:interpolate('cloud_cover'),
     windSpeed:interpolate('wind_speed_10m'), windDirection:hourly.wind_direction_10m?.[nearest] };
@@ -91,4 +100,77 @@ export async function fetchConditions(now = new Date()) {
 export function formatWeather({ code, temperature, humidity, precipitationProbability }) {
   const percent = value => Number.isFinite(value) && value >= 0 && value <= 100 ? `${Math.round(value)}%` : '—';
   return `${weatherLabel(code)}　${Math.round(temperature)}℃　湿度${percent(humidity)}　降水${percent(precipitationProbability)}`;
+}
+
+// Preserve the lower-level network-only entry point for callers that need it.
+export async function fetchConditions(now = new Date()) {
+  const response = await fetch(endpoint, { signal: AbortSignal.timeout(10000), cache: 'no-store' });
+  if (!response.ok) throw new Error('Weather HTTP ' + response.status);
+  const payload = await response.json();
+  return decodeConditions(payload, { targetAt: now.getTime() + forecastLead, fetchedAt:Date.now() });
+}
+
+// Only one bounded forecast cache, written after a validated network response.
+// Read-only consumers can preserve provenance via report.source/fetchedAt/forecastAt.
+export function createWeatherReader({
+  request = (...args) => fetch(...args), now = () => Date.now(),
+  storage = () => globalThis.localStorage,
+} = {}) {
+  let lastGood;
+  let notBefore = 0;
+  let lastFailure = null;
+
+  function readCached(targetAt, startedAt) {
+    let saved = lastGood;
+    if (!saved) {
+      try { saved = JSON.parse(storage()?.getItem(cacheKey) ?? 'null'); }
+      catch { return null; } // Private browsing, storage disabled, or a corrupt entry.
+    }
+    if (saved?.source !== source || !Number.isFinite(saved.fetchedAt) ||
+        startedAt < saved.fetchedAt || startedAt - saved.fetchedAt > maxCacheAge) return null;
+    try {
+      return decodeConditions(saved.payload, { targetAt, fetchedAt: saved.fetchedAt });
+    } catch { return null; }
+  }
+
+  return async function readWeather() {
+    const startedAt = now();
+    const targetAt = startedAt + forecastLead;
+    if (startedAt >= notBefore) {
+      try {
+        const response = await request(endpoint, { signal: AbortSignal.timeout(10000), cache: 'no-store' });
+        if (!response.ok) {
+          const raw = response.headers?.get('Retry-After');
+          const seconds = raw ? Number(raw) : NaN;
+          const retryAfter = raw && !Number.isFinite(seconds) ? Date.parse(raw) - startedAt : seconds * 1000;
+          if (response.status === 429 || response.status === 503) {
+            notBefore = startedAt + Math.max(weatherRefreshInterval, Number.isFinite(retryAfter) ? retryAfter : 0);
+          }
+          throw new Error('http_' + response.status);
+        }
+        let payload;
+        try { payload = await response.json(); } catch { throw new Error('invalid_json'); }
+        const fetchedAt = now();
+        const report = decodeConditions(payload, { targetAt, fetchedAt });
+        lastGood = { source, payload, fetchedAt };
+        try { storage()?.setItem(cacheKey, JSON.stringify(lastGood)); } catch {}
+        lastFailure = null;
+        return { status:'fresh', report, failure:null };
+      } catch (error) {
+        const reason = error?.message ?? '';
+        lastFailure = error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'timeout' :
+          /^(http_[0-9]{3}|invalid_json|invalid_payload|no_target_hour|incomplete_target)$/.test(reason) ? reason : 'network';
+      }
+    }
+    const report = readCached(targetAt, now());
+    return { status:report ? 'cached' : 'unavailable', report, failure:lastFailure };
+  };
+}
+
+export function formatForecastStatus({ status, report }) {
+  if (!report) return '葛飾の4時間後の予報を取得できません';
+  const text = formatWeather(report);
+  return status === 'cached'
+    ? `保存済みの予報（${japanClock(new Date(report.fetchedAt)).display}取得・${report.source}）　${text}`
+    : text;
 }

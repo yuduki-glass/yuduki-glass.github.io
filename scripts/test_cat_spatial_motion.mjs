@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSpatialMotion, stageOneRoutes } from '../site/cat/spatial-motion.mjs';
 
+import { placementAllowed } from '../site/cat/cat-layout.js';
 const cat = (id, zone = 'ALLEY') => ({
   id, zone, sprite: +id - 1, layer: 'street', action: 'still', sourceAction: 'still',
   x: zone === 'ALLEY' ? .57 : .45, y: zone === 'ALLEY' ? .76 : .665, facing: -1,
@@ -107,4 +108,21 @@ test('anchor is used at start and re-entry; invalid providers remain safe', () =
   assert.ok(sample(closed,c,0).spatial);
   const freeze = sample(closed,c,3500);
   equalMotion(freeze,sample(closed,c,3000));
+});
+
+test('each segment, including loop closure, stays in the existing placement envelope with footing clearance', () => {
+  for (const zone of ['ALLEY','LOT']) {
+    const c = cat('01',zone);
+    for (const route of stageOneRoutes(c)) {
+      for (const [i,a] of route.entries()) {
+        const b = route[(i+1)%route.length];
+        for (let step = 0; step <= 20; step++) {
+          const t = step/20, x = a.x*(1-t) + b.x*t, y = a.y*(1-t) + b.y*t;
+          for (const dx of [-.01,0,.01]) for (const dy of [-.004,0,.004]) {
+            assert.ok(placementAllowed(c,x+dx,y+dy), `${zone} segment ${i} leaves ground envelope`);
+          }
+        }
+      }
+    }
+  }
 });

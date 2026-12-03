@@ -2,6 +2,7 @@ import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=3';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=3';
+import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=1';
 import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=13';
 
@@ -10,6 +11,7 @@ const ctx = canvas.getContext('2d', { alpha: false });
 const clock = document.querySelector('#clock');
 const conditions = document.querySelector('#conditions');
 const catStatus = document.querySelector('#cat-status');
+const catHint = createCatHint(canvas, catStatus);
 const status = document.querySelector('#status');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -414,6 +416,7 @@ function drawVisibleCats(light) {
 }
 
 function setCatStatus(snapshot) {
+  catHint.sync(snapshot);
   if (snapshot.status === 'error') {
     catStatus.textContent = '位置フィードの通信または形式エラー';
     return;

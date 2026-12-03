@@ -5,6 +5,7 @@ import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=2';
 import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=1';
+import { createSpatialTravel } from './spatial-travel.mjs?v=1';
 import { layoutVisibleCats } from './cat-layout.js?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
@@ -81,6 +82,8 @@ let currentLight;
 const clouds = createCloudLayer();
 const catMotion = createCatMotion();
 const spatialMotion = createSpatialMotion({ getRoutes: stageOneRoutes });
+const spatialTravel = createSpatialTravel();
+let lastVisualCats = [];
 
 function image(filename) {
   const asset = new Image();
@@ -422,13 +425,17 @@ function drawCat(cat, light) {
   const walk = cat.action === 'walk';
   const crawl = cat.action === 'crawl';
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
-  const walkFrame = cat.spatial ? Math.min(7, Math.floor((cat.gaitPhase || 0) * 8)) : Math.floor(elapsed*8.6) % 8;
+  const walkFrame = (cat.spatial || cat.traveling) ? Math.min(7, Math.floor((cat.gaitPhase || 0) * 8)) : Math.floor(elapsed*8.6) % 8;
   const frame = walk ? walkFrame : grooming ? poses.groom :
     cat.action === 'groom' ? poses.sit : cat.action === 'lick' ? poses.lick :
     cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sit : poses[cat.action];
   const bob = cat.bob || 0;
   const height = size*(crawl ? 83 : 100) + bob;
   const illumination = catLighting(x, y, light, report);
+  if (cat.occlusion === 'under-car') {
+    illumination.exposure *= clamp(cat.exposureScale ?? .68, .46, 1);
+    illumination.skyFill *= .38;
+  }
   const alpha = crawl ? .83 : 1;
 
   ctx.save();
@@ -481,20 +488,26 @@ function drawVisibleCats(light) {
   // fixed layout remains authoritative for the hint and for crowded zones.
   const baseCats = visualLayout.cats;
   const body = catMotion.sample(baseCats, positions.stateAt, elapsed * 1000);
-  const roaming = spatialMotion.sample(baseCats, elapsed * 1000);
-  const visualCats = body.map((pose, index) => {
-    const path = roaming[index];
-    if (!path.spatial) return pose;
+  const visualTime = elapsed * 1000;
+  const roaming = new Map(spatialMotion.sample(
+    baseCats.filter(cat => !spatialTravel.isActive(cat.id)), visualTime,
+  ).map(cat => [cat.id, cat]));
+  const localCats = body.map(pose => {
+    const path = roaming.get(pose.id);
+    if (!path?.spatial) return pose;
     const bob = path.action === 'walk' ?
       Math.abs(Math.sin(path.gaitPhase * TAU)) * .95 * (path.pace ?? 1) :
       path.action === 'sleep' ? Math.sin(elapsed * .65 + path.sprite) * .4 : 0;
     return { ...pose, ...path, bob };
-  }).sort((a, b) => a.y - b.y || a.sprite - b.sprite);
+  });
+  const visualCats = spatialTravel.sample(localCats, visualTime, { reducedMotion: paused })
+    .sort((a, b) => a.y - b.y || a.sprite - b.sprite);
+  lastVisualCats = visualCats;
   for (const cat of visualCats) {
     ctx.save();
     if (cat.layer === 'behindWall') ctx.clip(outsideDistantWall, 'evenodd');
     if (cat.layer === 'street' && cat.x > .80) ctx.clip(outsideGardenWall, 'evenodd');
-    if (cat.action === 'crawl') {
+    if (cat.action === 'crawl' || cat.occlusion === 'under-car') {
       ctx.clip(outsideCar, 'evenodd');
       ctx.clip(outsideCarportPost, 'evenodd');
     }
@@ -505,7 +518,11 @@ function drawVisibleCats(light) {
 
 function setCatStatus(snapshot) {
   visualLayout = layoutVisibleCats(snapshot.cats.filter(cat => cat.sprite < spriteCount));
-  if (snapshot.status !== 'available') spatialMotion.sample([], elapsed * 1000);
+  if (snapshot.status !== 'available') {
+    spatialMotion.sample([], elapsed * 1000);
+    spatialTravel.clear();
+    lastVisualCats = [];
+  }
   catHint.sync(visualLayout.cats.length === snapshot.cats.length ? snapshot : null);
   if (snapshot.status === 'error') {
     catStatus.textContent = '位置フィードの通信または形式エラー';
@@ -530,7 +547,14 @@ async function updatePositions() {
   if (document.hidden || positionRequest) return;
   positionRequest = readVisibleCats();
   try {
-    positions = await positionRequest;
+    const next = await positionRequest;
+    try {
+      spatialTravel.advance(positions, next, lastVisualCats, elapsed * 1000, { reducedMotion: paused });
+    } catch {
+      // Presentation must never invalidate an otherwise valid feed snapshot.
+      spatialTravel.clear();
+    }
+    positions = next;
     setCatStatus(positions);
     ensureExpandedAtlas(positions);
   } catch {
@@ -705,6 +729,7 @@ async function start() {
   ]);
   motion.addEventListener('change', event => {
     paused = event.matches;
+    if (paused) spatialTravel.clear();
     resume();
   });
   document.addEventListener('visibilitychange', () => {

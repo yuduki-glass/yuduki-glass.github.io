@@ -13,3 +13,9 @@ The public feed establishes which cats were observable in which area at the last
 ## Rollback
 
 Revert the Stage 1 Web commit on main. This only restores the renderer version and removes the new motion module; do not change the current v3 Apps Script endpoint, the feed contract, scheduled transitions, data, or LINE. Check GitHub Pages deployment, then reload `/cat/` to confirm the previous renderer and current feed.
+
+## Stage 2: adjacent-area transitions and car occlusion
+
+An animation requires consecutive confirmed hours, the same cat in both snapshots, a known LOT↔ALLEY change, clear surveyed ground and no other cat in either affected area. It starts from the last painted pose on its surveyed ground path. No such route is inferred on first load, stale/failed reads, skipped hours, or an unsurveyed starting pose. Cats no longer observable are removed immediately rather than held visibly through the transition.
+
+The connector crosses the forecourt on the open side of the car. Where the short under-bumper excursion is enabled, the car silhouette and post clip the crouching sprite and exposure is reduced; the footpath avoids the wheels. This is a visual interpretation of the recorded transition, not its real route or evidence that the cat went under the car. Reduced motion uses the existing discrete placement. Reverting the Stage 2 Web commit restores the previous renderer; do not change the feed or data.

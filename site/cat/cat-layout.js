@@ -44,8 +44,9 @@ function spriteRect(cat, x, y) {
   // Include phone silhouette scaling and extra room around pose changes.
   const depth = cat.layer === 'wall' ? .79 : clamp((y - .59) / .29, 0, 1);
   const scale = (.52 + .55 * depth) * (cat.sprite === 2 ? 1.15 : 1) * 1.08;
-  const radius = 69 * scale ** 2 / 1672 + .006;
-  const rise = 108 * scale ** 2 / 941 + .005;
+  const footprint = Math.max(scale ** 2, .78 * scale);
+  const radius = 69 * footprint / 1672 + .006;
+  const rise = 108 * footprint / 941 + .005;
   return [x - radius, y - rise, x + radius, y + .008];
 }
 

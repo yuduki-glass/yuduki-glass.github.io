@@ -8,7 +8,7 @@ const distance=(a,b)=>Math.hypot((a.x-b.x)*1672,(a.y-b.y)*941);
 const shown=p=>({x:p.x,y:p.y-(p.liftPx??0)/941});
 const along=(p,a,b)=>Math.abs(distance(a,p)+distance(p,b)-distance(a,b))<1e-6;
 const take=()=>createSpatialPerch({mayStart:()=>true});
-const phasesExpected=['settle','approach','crouch','jump-up','land-on-wall','wall','rest','wall-return',
+const phasesExpected=['settle','approach','crouch','jump-up','land-on-wall','wall','settle-on-wall','groom-on-wall','rest','wall-return',
   'crouch-on-wall','jump-down','land-on-street','return','completed'];
 
 test('all ten IDs make one bounded, continuous vignette and return to the canonical anchor',()=>{
@@ -74,7 +74,8 @@ test('ground and upper contacts stay on the measured footpaths and cap, with dis
       assert.equal(a.shadowLiftPx,0);
       assert.ok(ground.slice(0,-1).some((n,i)=>along(a,n,ground[i+1])),'left ground route');
     }
-    if(a.perchPhase==='rest')assert.ok(distance(shown(a),top[1])<1e-6);
+    if(['settle-on-wall','groom-on-wall','rest'].includes(a.perchPhase))assert.ok(distance(shown(a),top[1])<1e-6);
+    if(a.perchPhase==='groom-on-wall')assert.equal(a.action,'groom');
     if(a.perchPhase==='land-on-wall')assert.ok(distance(shown(a),top[0])<1e-6);
   }
   assert.ok(Math.abs(apexY-.765)<.012&&Math.abs(apexX-.2819)<.012);

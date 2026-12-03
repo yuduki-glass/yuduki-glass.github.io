@@ -86,7 +86,11 @@ function program(points, cat, random) {
     cycles += segmentCycles;
     if (i === points.length - 1) {
       const posture = random() < .58 ? 'sit' : 'sleep';
-      add(8 + random() * 9, { location: target, action: posture, facing, cycles });
+      const usualRest = 10 + random() * 13;
+      // Some individuals use a less active routine. The pause remains a
+      // fixed seeded trait of the Web vignette, not a social-engine trait.
+      const longRest = random() < (posture === 'sleep' ? .50 : .13);
+      add(longRest ? 96 + random() * 108 : usualRest, { location: target, action: posture, facing, cycles });
     } else {
       const posture = i % 3 === 1 ? 'sniff' : 'look';
       add(.52 + random() * 1.08, { location: target, action: posture, facing, cycles });

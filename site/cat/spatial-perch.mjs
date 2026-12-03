@@ -32,9 +32,10 @@ function stableHash(id) {
   return h>>>0;
 }
 
-function defaultCadence({id,ageMs,sinceEndMs}) {
+function defaultCadence({id,ageMs,sinceEndMs,visits=0}) {
   const seed=stableHash(id);
-  return ageMs>=67000+seed%55000 && sinceEndMs>=185000+seed%65000;
+  const interval=stableHash(id+':'+visits);
+  return ageMs>=67000+seed%55000 && sinceEndMs>=185000+interval%65000;
 }
 
 function safeGeometry(geometry) {
@@ -82,7 +83,9 @@ function createProgram(cat, geometry) {
   add(FLIGHT_MS,{a:launch,b:wallIn,phase:'jump-up',action:'jump',arc:ARC_HEIGHT});
   add(340,{a:wallIn,phase:'land-on-wall',action:'land',supported:true});
   walk(shelf,'wall',true);
-  add(4800,{a:wallOut,phase:'rest',action:'sit',supported:true});
+  add(1300,{a:wallOut,phase:'settle-on-wall',action:'sit',supported:true});
+  add(2600,{a:wallOut,phase:'groom-on-wall',action:'groom',supported:true});
+  add(2700,{a:wallOut,phase:'rest',action:'sit',supported:true});
   walk([...shelf].reverse(),'wall-return',true);
   face(wallIn,land);
   add(350,{a:wallIn,phase:'crouch-on-wall',action:'crawl',supported:true});
@@ -143,14 +146,14 @@ export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = de
         active=null;
       }
       if(blocked)return cats;
-      if(!timers.has(id))timers.set(id,{seenAt:time,endedAt:-Infinity});
+      if(!timers.has(id))timers.set(id,{seenAt:time,endedAt:-Infinity,visits:0});
       const clock=timers.get(id);
       const sinceEndMs=time-clock.endedAt;
-      if(!active && anchorMatch(eligible) && sinceEndMs>=MIN_COOLDOWN &&
+      if(!active && anchorMatch(eligible) && !['sleep','lie'].includes(eligible.action) && sinceEndMs>=MIN_COOLDOWN &&
           mayStart({id,cat:eligible,nowMs:time,ageMs:time-clock.seenAt,
             sinceEndMs,stateAt})){
         const program=createProgram(eligible,route);
-        if(program)active={id,...program,startMs:time};else clock.endedAt=time;
+        if(program){active={id,...program,startMs:time};clock.visits++;}else clock.endedAt=time;
       }
       if(!active)return cats;
       const age=time-active.startMs;

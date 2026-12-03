@@ -25,3 +25,7 @@ The Stage 2 extension surveys the paved car-side apron and a deeper ALLEY route;
 ## Stage 3: surveyed low stone cap
 
 The ALLEY vignette follows the paved route to the low foreground stone cap, then uses a short takeoff, airborne arc, supported landing and two measured cap footpoints before resting. It returns along the same surveyed route. The ground projection and rendered elevation are separate so a shadow stays on the current supporting surface and an airborne cat does not walk. The higher right wall is not used without a proven route. Stage 3 does not infer or publish a route, action or elevation in the underlying cat records; only a singleton in a currently confirmed area is eligible. Revert the Stage 3 Web commit to disable this vignette while keeping approved Stage 2 behavior.
+
+## Stage 4: quiet activity and shared ground
+
+The body presentation is scheduled locally by ID, and uses the existing atlas with subtle pose and breathing/ear/tail variation rather than adding network loads. It does not override explicit source actions, verified changes, under-car shelter, or wall scenes. Shared-area motion uses the fixed collision-aware layout and short tested ground clearance; when clearance cannot be established cats keep their separate resting positions. The crowded-area effect does not imply competition or social ties. Narrow viewports use a slower presentation cadence; visibility updates never change weather/position polling. Changes can be rolled back by reverting the Stage 4 Web commit.

@@ -50,6 +50,7 @@ function program(cat,rain) {
   steps([...stageTwoShelterPath].reverse(),'egress');
   facing=direction;
   add(155,{a:anchor,phase:'settle-after',action:'still'});
+  add(1500,{a:anchor,phase:'stretch-after',action:'stretch'});
   return t<=maxDuration?{stages,duration:t}:null;
 }
 
@@ -101,6 +102,7 @@ export function createSpatialShelter({mayStart=defaultCadence}={}) {
       const clock=clocks.get(id);
       const sinceEndMs=time-clock.endedAt;
       if(!active&&distance(eligible,anchor)<.06&&sinceEndMs>=minCooldown &&
+          !['sleep','lie'].includes(eligible.action) &&
           mayStart({id,cat:eligible,nowMs:time,ageMs:time-clock.seenAt,sinceEndMs,rain:wet})){
         const episode=program(eligible,wet);
         if(episode)active={id,...episode,startMs:time};else clock.endedAt=time;

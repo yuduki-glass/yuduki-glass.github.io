@@ -4,12 +4,14 @@ import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=2';
-import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=2';
-import { createSpatialTravel } from './spatial-travel.mjs?v=2';
-import { createSpatialShelter } from './spatial-shelter.mjs?v=1';
-import { createSpatialPerch } from './spatial-perch.mjs?v=1';
+import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=3';
+import { createSpatialTravel } from './spatial-travel.mjs?v=3';
+import { createSpatialShelter } from './spatial-shelter.mjs?v=2';
+import { createSpatialPerch } from './spatial-perch.mjs?v=2';
+import { createCrowdMotion } from './spatial-crowd.mjs?v=1';
+import { createSpatialLife } from './spatial-life.mjs?v=1';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
-import { layoutVisibleCats } from './cat-layout.js?v=1';
+import { layoutVisibleCats } from './cat-layout.js?v=2';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
 const canvas = document.querySelector('#scene');
@@ -28,9 +30,11 @@ const H = 941;
 const TAU = Math.PI * 2;
 const scale = canvas.width / W;
 let catDisplayScale = 1;
+let narrowScene = false;
 new ResizeObserver(([entry]) => {
   // Recover some silhouette detail when the whole scene fits a narrow screen.
   catDisplayScale = mix(1.08, 1, clamp((entry.contentRect.width - 360) / 360));
+  narrowScene = entry.contentRect.width < 520;
 }).observe(canvas);
 const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
 const mix = (a, b, f) => a + (b - a) * f;
@@ -90,6 +94,8 @@ const spatialMotion = createSpatialMotion({ getRoutes: stageOneRoutes });
 const spatialTravel = createSpatialTravel();
 const spatialShelter = createSpatialShelter();
 const spatialPerch = createSpatialPerch();
+const spatialCrowd = createCrowdMotion();
+const spatialLife = createSpatialLife();
 const cosmeticExits = createCosmeticExits();
 let lastVisualCats = [];
 
@@ -434,13 +440,14 @@ function drawCat(cat, light) {
   const depth = cat.perching ? clamp(((cat.depthY ?? cat.y) - .59) / .29) :
     cat.layer === 'wall' ? .79 : clamp((cat.y - .59) / .29);
   const size = mix(.52, 1.07, depth) * (id === 2 ? 1.15 : 1) * catDisplayScale;
-  const walk = cat.action === 'walk';
+  const walk = cat.action === 'walk' || cat.action === 'trot';
   const crawl = cat.action === 'crawl';
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
   const walkFrame = (cat.spatial || cat.traveling) ? Math.min(7, Math.floor((cat.gaitPhase || 0) * 8)) : Math.floor(elapsed*8.6) % 8;
-  const frame = walk ? walkFrame : grooming ? poses.groom :
+  const lifeFrame = Number.isInteger(cat.lifeFrame) && cat.lifeFrame >= 8 && cat.lifeFrame <= 12 ? cat.lifeFrame : null;
+  const frame = walk ? walkFrame : lifeFrame ?? (grooming ? poses.groom :
     cat.action === 'groom' ? poses.sit : cat.action === 'lick' ? poses.lick :
-    cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sit : poses[cat.action];
+    cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sniff : (poses[cat.action] ?? poses.still));
   const bob = cat.bob || 0;
   const height = size*(crawl ? 83 : 100) + bob;
   const illumination = catLighting(x, y, light, report);
@@ -469,7 +476,13 @@ function drawCat(cat, light) {
   ctx.scale(cat.facing,1);
   if (cat.action === 'jump' || cat.action === 'leap') ctx.scale(1.035, .98);
   if (cat.action === 'crouch' || cat.action === 'land') ctx.scale(1.03, .93);
-  ctx.transform(1,cat.head || 0,cat.tail || 0,1+(cat.breath || 0)+(cat.ear || 0),0,0);
+  const paw = cat.life ? clamp(cat.pawLift ?? 0, 0, 1) : 0;
+  ctx.transform(1,(cat.head || 0)+paw*.012,cat.tail || 0,1+(cat.breath || 0)+(cat.ear || 0),0,0);
+  if (cat.life) {
+    if (cat.bodyRoll) ctx.rotate(clamp(cat.bodyRoll,-.09,.09));
+    ctx.scale(clamp(cat.bodyScaleX ?? 1, .91, 1.10),
+      clamp((cat.bodyScaleY ?? 1) - clamp(cat.legTuck ?? 0, 0, 1)*.018, .88, 1.10));
+  }
   if (cat.action === 'stretch') ctx.scale(1.07,.96);
   if (cat.action === 'yawn') ctx.scale(1.025,.97);
   ctx.imageSmoothingEnabled = false;
@@ -482,10 +495,14 @@ function drawCat(cat, light) {
   }
   ctx.globalAlpha *= alpha;
   ctx.drawImage(lit || catFrame,-64*size,-height+2,128*size,height);
-  if (cat.action === 'yawn') {
-    ctx.fillStyle = 'rgba(66,28,32,.9)';
+  const yawning = cat.action === 'yawn' || cat.lifePhase === 'wake-yawn';
+  const mouth = yawning ? clamp(cat.jawOpen ?? 1) :
+    cat.life && cat.lifeFrame === 12 ? clamp(cat.tongue ?? 0) : 0;
+  if (mouth > .12) {
+    ctx.fillStyle = yawning ? `rgba(66,28,32,${.83*mouth})` : `rgba(157,89,86,${.72*mouth})`;
     ctx.beginPath();
-    ctx.ellipse(51*size,-76*size+2,2*size,2.5*size,0,0,TAU);
+    ctx.ellipse((yawning ? 49 : 37)*size,
+      (yawning ? -74 : -42)*size+2,1.8*size,(.8 + 2*mouth)*size,0,0,TAU);
     ctx.fill();
   }
   ctx.restore();
@@ -510,7 +527,13 @@ function drawVisibleCats(light) {
   ).map(cat => [cat.id, cat]));
   const localCats = body.map(pose => {
     const path = roaming.get(pose.id);
-    if (!path?.spatial) return pose;
+    if (!path?.spatial) {
+      // A held slot must not cycle legs as if it were advancing.
+      if (pose.lockPosition && pose.action === 'walk' && pose.sourceAction !== 'walk') {
+        return { ...pose, action: 'still', bob: 0, pace: 0 };
+      }
+      return pose;
+    }
     const bob = path.action === 'walk' ?
       Math.abs(Math.sin(path.gaitPhase * TAU)) * .95 * (path.pace ?? 1) :
       path.action === 'sleep' ? Math.sin(elapsed * .65 + path.sprite) * .4 : 0;
@@ -520,9 +543,13 @@ function drawVisibleCats(light) {
   const blockedIds = new Set(traveled.filter(cat => cat.travelCompleted || cat.traveling).map(cat => cat.id));
   const sheltered = spatialShelter.sample(traveled, visualTime, { reducedMotion: paused, blockedIds, rain });
   for (const cat of sheltered) if (cat.sheltering || cat.shelterCompleted) blockedIds.add(cat.id);
-  const visualCats = spatialPerch.sample(sheltered, visualTime, {
+  const perched = spatialPerch.sample(sheltered, visualTime, {
     reducedMotion: paused, blockedIds, stateAt: positions.stateAt,
   });
+  for (const cat of perched) if (cat.perching || cat.perchCompleted) blockedIds.add(cat.id);
+  const uncrowded = spatialCrowd.sample(perched, visualTime, { baseCats, reducedMotion: paused, blockedIds });
+  for (const cat of uncrowded) if (cat.crowdMoving || cat.crowdCompleted) blockedIds.add(cat.id);
+  const visualCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, blockedIds });
   lastVisualCats = visualCats;
   writeVisibility(visibilityCounts(positions, visualCats));
   const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]
@@ -569,6 +596,8 @@ function setCatStatus(snapshot) {
     spatialTravel.clear();
     spatialShelter.clear();
     spatialPerch.clear();
+    spatialCrowd.clear();
+    spatialLife.clear();
     cosmeticExits.clear();
     writeVisibility(null);
     lastVisualCats = [];
@@ -600,7 +629,7 @@ async function updatePositions() {
     const next = await positionRequest;
     try {
       const visualTime = elapsed * 1000;
-      spatialTravel.advance(positions, next, lastVisualCats.filter(cat => !cat.sheltering && !cat.perching),
+      spatialTravel.advance(positions, next, lastVisualCats.filter(cat => !cat.sheltering && !cat.perching && !cat.crowdMoving),
         visualTime, { reducedMotion: paused });
       cosmeticExits.advance(positions, next, lastVisualCats, visualTime, paused);
     } catch {
@@ -670,7 +699,7 @@ function render() {
 function frame(now) {
   raf = 0;
   if (document.hidden) return;
-  const frameInterval = paused ? 250 : 32;
+  const frameInterval = paused ? 250 : narrowScene ? 42 : 32;
   if (now - previousDraw >= frameInterval) {
     const step = !paused && previous ? Math.min(.1,(now-previous)/1000) : 0;
     if (!paused) {
@@ -783,7 +812,8 @@ async function start() {
   ]);
   motion.addEventListener('change', event => {
     paused = event.matches;
-    if (paused) { spatialTravel.clear(); spatialShelter.clear(); spatialPerch.clear(); cosmeticExits.clear(); }
+    if (paused) { spatialTravel.clear(); spatialShelter.clear(); spatialPerch.clear();
+      spatialCrowd.clear(); spatialLife.clear(); cosmeticExits.clear(); }
     resume();
   });
   document.addEventListener('visibilitychange', () => {

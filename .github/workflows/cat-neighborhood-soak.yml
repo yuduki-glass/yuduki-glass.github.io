@@ -1,0 +1,34 @@
+name: Cat neighborhood isolated real-time check
+
+on:
+  push:
+    branches: [dot/cat-neighborhood-soak]
+    paths: [.github/workflows/cat-neighborhood-soak.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/cat-playwright" --no-audit --no-fund --ignore-scripts playwright@1.62.1
+          "$RUNNER_TEMP/cat-playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Observe the ordinary animation for 45 minutes
+        env:
+          CAT_CASE: day
+          CAT_SOAK_MINUTES: '45'
+        run: |
+          export CAT_ROOT="$GITHUB_WORKSPACE/site"
+          export NODE_PATH="$RUNNER_TEMP/cat-playwright/node_modules"
+          export CAT_LOG="$RUNNER_TEMP/cat-space-soak.jsonl"
+          node scripts/cat-space-soak.cjs

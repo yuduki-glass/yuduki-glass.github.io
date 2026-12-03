@@ -28,11 +28,15 @@ export function decodeSnapshot(snapshot, now = Date.now()) {
   const mapped = [];
   const seen = new Set();
   for (const cat of cats) {
-    if (cat?.visible !== true) continue;
+    if (cat?.visible === false) continue;
+    if (cat?.visible !== true) throw new Error('Invalid cat visibility flag');
     const { id, x, y, facing, action, layer } = cat;
-    if (!spriteById.has(id) || seen.has(id) ||
+    if (!spriteById.has(id) ||
         ![x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
-        ![-1, 1].includes(facing) || !actions.has(action) || !layers.has(layer)) continue;
+        ![-1, 1].includes(facing) || !actions.has(action) || !layers.has(layer)) {
+      throw new Error('Invalid visible cat row');
+    }
+    if (seen.has(id)) continue;
     seen.add(id);
     mapped.push({
       sprite: spriteById.get(id), x, y, facing, action: action === 'walk' ? 'still' : action,

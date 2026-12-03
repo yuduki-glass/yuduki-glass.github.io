@@ -48,3 +48,28 @@ figcaption { padding: 12px 0 4px; color: var(--muted); font-size: .88rem; }
   .heading { gap: 6px; margin-top: 20px; }
   .view { margin-inline: -14px; border-inline: none; }
 }
+
+/* Optional, brief observation aid; the ordinary scene is untouched. */
+.cat-hint-button {
+  min-height: 44px;
+  margin: 2px 0;
+  padding: 4px 8px;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
+.cat-hint-button[aria-pressed="true"] { color: var(--accent); }
+.cat-hint-layer { position: absolute; inset: 0; pointer-events: none; }
+.cat-hint-area {
+  position: absolute;
+  width: max(30px, 6%);
+  height: max(20px, 5%);
+  transform: translate(-50%, -75%);
+  border: 2px dashed #fff1d8;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #171514c9;
+}

@@ -20,11 +20,19 @@ export function createCatMotion() {
       const random = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
       actor = {
         x: cat.x, y: cat.y, targetX: cat.x, targetY: cat.y,
+        stateAt, lockPosition: cat.lockPosition,
         phase: random() * TAU, random, action: 'still', remaining: 5 + random() * 9,
         facing: cat.facing, sourceAction: cat.sourceAction || cat.action,
       };
       actors.set(key, actor);
     }
+    // A new confirmed snapshot is a discrete observation, not a filmed route.
+    if (actor.stateAt !== stateAt || cat.lockPosition || actor.lockPosition) {
+      actor.x = cat.x;
+      actor.y = cat.y;
+    }
+    actor.stateAt = stateAt;
+    actor.lockPosition = cat.lockPosition;
     actor.targetX = cat.x;
     actor.targetY = cat.y;
     actor.sourceAction = cat.sourceAction || cat.action;
@@ -70,7 +78,7 @@ export function createCatMotion() {
     const breath = Math.sin(actor.phase * .72) * .012;
     const stride = Math.sin(actor.phase * 7.2);
     // Keep displacement inside the confirmed region's representative area.
-    const localOffset = walking ? Math.sin(actor.phase * .42) * .003 : 0;
+    const localOffset = walking && !actor.lockPosition ? Math.sin(actor.phase * .42) * .003 : 0;
     return {
       x: clamp(actor.x + localOffset, 0, 1), y: clamp(actor.y, 0, 1), action: a,
       stride, breath, bob: walking ? Math.abs(stride) * 1.25 :

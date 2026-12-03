@@ -1,9 +1,10 @@
 import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=3';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
-import { readVisibleCats, pollInterval } from './positions.js?v=4';
+import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
-import { createCatMotion } from './cat-motion.js?v=1';
+import { createCatMotion } from './cat-motion.js?v=2';
+import { layoutVisibleCats } from './cat-layout.js?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
 const canvas = document.querySelector('#scene');
@@ -55,9 +56,13 @@ background.height = canvas.height;
 const plate = background.getContext('2d', { alpha: false });
 plate.setTransform(scale, 0, 0, canvas.height / H, 0, 0);
 let sprites, scenery, dryRoad, seasonRequested;
+let spriteCount = 0;
+let expandedAtlasRequest;
+let lastExpandedAtlasAttempt = -Infinity;
 let foliage = [];
 let positionRequest;
 let positions = { status: 'unavailable', expiresAt: 0, stateAt: null, cats: [] };
+let visualLayout = { cats: [], crowded: false };
 let elapsed = 0;
 let raf = 0;
 let previous = 0;
@@ -79,6 +84,31 @@ function image(filename) {
   const asset = new Image();
   asset.src = new URL(filename, import.meta.url);
   return asset.decode().then(() => asset);
+}
+
+async function loadCatAtlas(path, rows) {
+  try {
+    const atlas = await image('./art/' + path);
+    if (atlas.naturalWidth !== 13 * 128 || atlas.naturalHeight !== 100 * rows) return null;
+    spriteCount = rows;
+    return atlas;
+  } catch {
+    return null;
+  }
+}
+
+function ensureExpandedAtlas(snapshot) {
+  if (spriteCount === 10 || expandedAtlasRequest ||
+      Date.now() - lastExpandedAtlasAttempt < pollInterval ||
+      !snapshot.cats.some(cat => cat.sprite >= 3)) return;
+  lastExpandedAtlasAttempt = Date.now();
+  expandedAtlasRequest = loadCatAtlas('cats-10.webp', 10);
+  void expandedAtlasRequest.then(atlas => {
+    if (!atlas) return; // Retain the old atlas and retry on a later polling cycle.
+    sprites = atlas;
+    setCatStatus(positions);
+    if (paused) render();
+  }).finally(() => { expandedAtlasRequest = undefined; });
 }
 
 function blendPatch(patch, x, y, light) {
@@ -318,12 +348,18 @@ function drawClouds(t, light) {
   if (scenery.sky && rainTarget() === 0) ctx.drawImage(clouds(t,light,report,scenery.sky),0,0);
 }
 
-function occlude(path) {
-  ctx.save();
-  ctx.clip(path);
-  ctx.drawImage(background,0,0,W,H);
-  ctx.restore();
+// Clip each cat against scene objects before painting it; repainting the
+// background afterward would also erase other sprites already in that area.
+function outside(path) {
+  const visible = new Path2D();
+  visible.rect(0, 0, W, H);
+  visible.addPath(path);
+  return visible;
 }
+const outsideCar = outside(car);
+const outsideCarportPost = outside(carportPost);
+const outsideGardenWall = outside(gardenWall);
+const outsideDistantWall = outside(distantWall);
 
 const catFrame = document.createElement('canvas');
 catFrame.width = 128;
@@ -404,20 +440,23 @@ function drawVisibleCats(light) {
     }
     return;
   }
-  const visualCats = catMotion.sample(positions.cats, positions.stateAt, elapsed * 1000);
+  const visualCats = catMotion.sample(visualLayout.cats, positions.stateAt, elapsed * 1000);
   for (const cat of visualCats) {
-    drawCat(cat, light);
-    if (cat.layer === 'behindWall') occlude(distantWall);
-    if (cat.layer === 'street' && cat.x > .80) occlude(gardenWall);
+    ctx.save();
+    if (cat.layer === 'behindWall') ctx.clip(outsideDistantWall, 'evenodd');
+    if (cat.layer === 'street' && cat.x > .80) ctx.clip(outsideGardenWall, 'evenodd');
     if (cat.action === 'crawl') {
-      occlude(car);
-      occlude(carportPost);
+      ctx.clip(outsideCar, 'evenodd');
+      ctx.clip(outsideCarportPost, 'evenodd');
     }
+    drawCat(cat, light);
+    ctx.restore();
   }
 }
 
 function setCatStatus(snapshot) {
-  catHint.sync(snapshot);
+  visualLayout = layoutVisibleCats(snapshot.cats.filter(cat => cat.sprite < spriteCount));
+  catHint.sync(visualLayout.cats.length === snapshot.cats.length ? snapshot : null);
   if (snapshot.status === 'error') {
     catStatus.textContent = '位置フィードの通信または形式エラー';
     return;
@@ -432,7 +471,9 @@ function setCatStatus(snapshot) {
   }).format(new Date(snapshot.stateAt));
   const count = snapshot.cats.length;
   catStatus.textContent = '区域代表点・状態確定 ' + asOf + '　' +
-    (count ? '観測可能な猫 ' + count + '匹' : '観測可能範囲内に猫はいません');
+    (count ? '観測可能な猫 ' + count + '匹' : '観測可能範囲内に猫はいません') +
+    (visualLayout.cats.length < count ? '（画像未取得：表示 ' + visualLayout.cats.length + '匹）' :
+      visualLayout.crowded ? '（同じ区域に重なって見える場合があります）' : '');
 }
 
 async function updatePositions() {
@@ -441,6 +482,7 @@ async function updatePositions() {
   try {
     positions = await positionRequest;
     setCatStatus(positions);
+    ensureExpandedAtlas(positions);
   } catch {
     positions = { status: 'error', expiresAt: 0, stateAt: null, cats: [] };
     setCatStatus(positions);
@@ -608,7 +650,7 @@ async function start() {
     loadSeason(season).catch(async () => prepareScenery({
       legacy: await Promise.all(['alley','day','night'].map(name => image(`./art/${name}.webp`))),
     })),
-    image('./art/cats.webp'),
+    loadCatAtlas('cats.webp', 3),
     image('./art/dry-road-shadow.webp').catch(() => null),
   ]);
   motion.addEventListener('change', event => {

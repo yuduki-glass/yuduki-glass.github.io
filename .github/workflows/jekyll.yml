@@ -53,6 +53,12 @@ jobs:
       - name: Test cat position feed contract
         working-directory: .
         run: node scripts/test_cat_positions.mjs
+      - name: Test read-only web v3 position projection
+        working-directory: .
+        run: node scripts/test_cat_web_v3.mjs
+      - name: Test observation layout with ten cats
+        working-directory: .
+        run: node --test tests/cat-layout.test.mjs
       - name: Test cat weather continuity
         working-directory: .
         run: node --test scripts/test_cat_weather.mjs

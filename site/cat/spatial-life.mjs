@@ -4,6 +4,7 @@ const TAU=2*Math.PI;
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
 const free=new Set(['still','look','stand','sit','sleep','lie','groom']);
 const PAUSE_MS=650;
+const heldRest=new Set(['low-rest','loaf','lie','side-roll','curl','sleep']);
 const identified=/^(?:0[1-9]|10)$/;
 const idOf=cat=>{
   const source=cat?.id ?? (Number.isInteger(cat?.sprite)?String(cat.sprite+1).padStart(2,'0'):'');
@@ -22,15 +23,18 @@ const ROUTINES=Object.freeze({
     ['stop',.85,1.7],['yawn',1.4,2.5],['stretch',1.8,3.2],['stand',3.4,7.8],
   ],
   rest: [
-    ['sit',2.6,6.8],['loaf',7,17],['lie',4,12],['sleep',21,58],
-    ['rise',1.5,2.65],['look',1.4,2.8],['stand',3.2,7.2],
+    ['sit',2.6,6.8],['low-rest',9,23],['loaf',17,36],['lie',10,25],
+    ['side-roll',1.5,3.0],['curl',9,28],['sleep',48,114],
+    ['wake',1.9,3.4],['wake-yawn',1.4,2.5],['wake-stretch',1.7,3.1],
+    ['rise',1.4,2.5],['look',1.4,2.8],['stand',4,9],
   ],
 });
 
 const frameByPhase=Object.freeze({
   stop:8,stand:8,look:8,sniff:11,sit:9,
   'forepaw-lick':12,'face-wash':12,groom:12,stretch:11,yawn:8,
-  loaf:9,lie:10,sleep:10,rise:9,
+  'low-rest':11,loaf:9,lie:10,'side-roll':10,curl:10,sleep:10,
+  wake:10,'wake-yawn':9,'wake-stretch':11,rise:11,
 });
 export const lifePhases=Object.freeze(Object.keys(frameByPhase));
 
@@ -51,11 +55,14 @@ function plan(id){
     stages.push({phase,start:duration,end:duration+ms,variant:roll()});duration+=ms;
   };
   for(let round=0;round<3;round++){
-    const selection=['observe','wash','stretch','rest'];
+    const selection=['observe','wash','stretch'];
     for(let i=selection.length-1;i>0;i--){
       const j=Math.floor(roll()*(i+1));
       [selection[i],selection[j]]=[selection[j],selection[i]];
     }
+    // Scatter the long bout among the other routines; neighbours must not
+    // all settle from the same order even when the view opens together.
+    selection.splice((Number(id)*3+round)%4,0,'rest');
     for(const key of selection)for(const row of ROUTINES[key])add(row);
   }
   const tempo=.82+roll()*.36;
@@ -77,15 +84,17 @@ function posture(cat,actor,rain){
   const stage=stageAt(actor.stages,t);
   const u=clamp((t-stage.start)/(stage.end-stage.start),0,1), sec=(t-stage.start)/1000;
   const arc=Math.sin(Math.PI*u), sway=Math.sin(TAU*(sec*.34+stage.variant));
-  const resting=['lie','loaf','sleep'].includes(stage.phase);
-  const slowBreath=Math.sin(TAU*(actor.age*.00039+stage.variant));
+  const resting=heldRest.has(stage.phase);
+  const respiration=.00028+stage.variant*.00011;
+  const slowBreath=.80*Math.sin(TAU*(actor.age*respiration+stage.variant))+
+     .20*Math.sin(TAU*(actor.age*(respiration*.54)+stage.variant*.4));
   const swish=Math.sin(TAU*(sec*.53+stage.variant));
   const stroke=((Math.sin(TAU*(sec*1.8+stage.variant))+1)/2)**2;
   const pulse=((Math.sin(TAU*(sec*(.48+.18*rain)+stage.variant*1.2))+1)/2)**12;
   let head=.007*sway, tail=(resting ? .009:.017)*swish, breath=(resting ? .010:.006)*slowBreath;
   let ear=pulse*(resting ? .003:.012+rain*.008);
   let bob=resting ? .26*slowBreath:.08*sway;
-  let bodyScaleX=1,bodyScaleY=1,pawLift=0,legTuck=0,jawOpen=0,tongue=0;
+  let bodyScaleX=1,bodyScaleY=1,bodyRoll=0,pawLift=0,legTuck=0,jawOpen=0,tongue=0;
   let lifeFrame=frameByPhase[stage.phase];
   let action=stage.phase;
   switch(stage.phase){
@@ -137,30 +146,78 @@ function posture(cat,actor,rain){
       head=.028*jawOpen;
       tongue=.44*jawOpen;
       break;
+    case 'low-rest':
+      // A low supported pose, not an actual sniffing event.
+      action='still';
+      bodyScaleY=.98-.11*clamp(u*6,0,1)+.006*slowBreath;
+      head=-.007+.003*sway;
+      legTuck=.34;
+      break;
     case 'loaf':
       bodyScaleX=1.03;
-      bodyScaleY=.99-.22*clamp(u*5,0,1)+.006*slowBreath;
+      bodyScaleY=.97-.20*clamp(u*5,0,1)+.006*slowBreath;
       legTuck=.89;
       break;
     case 'lie':
-      bodyScaleX=1.05;
-      bodyScaleY=.94-.05*arc;
+      bodyScaleX=1.075;
+      bodyScaleY=.955+.006*slowBreath;
+      bodyRoll=(stage.variant<.5?-.026:.026)*arc;
       legTuck=.48;
       break;
+    case 'side-roll':
+      action='lie';
+      // This is a small weight shift on the side pose, not a full flip.
+      bodyScaleX=1.060-.052*u;
+      bodyScaleY=.955-.024*u;
+      bodyRoll=(stage.variant<.5?-1:1)*.083*arc;
+      legTuck=.48+.38*u;
+      break;
+    case 'curl':
+      action='lie';
+      bodyScaleX=1-.065*clamp(u*4,0,1);
+      bodyScaleY=.922+.005*slowBreath;
+      tail=.006*swish;
+      legTuck=.94;
+      break;
     case 'sleep':
-      bodyScaleY=.91+.018*slowBreath;
-      head=.004*sway;
-      legTuck=.72;
+      bodyScaleX=.945;
+      bodyScaleY=.92+.012*slowBreath;
+      head=.0025*sway;
+      tail=.0035*swish;
+      legTuck=.84;
+      break;
+    case 'wake':
+      action=u<.58?'lie':'sit';
+      lifeFrame=u<.58?10:9;
+      bodyScaleX=.945+.055*u;
+      bodyScaleY=.92+.077*u;
+      legTuck=.84*(1-u);
+      head=.018*arc;
+      ear=.024*pulse*arc;
+      break;
+    case 'wake-yawn':
+      action='yawn';
+      jawOpen=arc**3;
+      bodyScaleY=1+.021*jawOpen;
+      head=.020*jawOpen;
+      tongue=.37*jawOpen;
+      break;
+    case 'wake-stretch':
+      action='stretch';
+      bodyScaleX=1+.068*arc;
+      bodyScaleY=1-.089*arc;
+      head=-.018*arc;
+      pawLift=.22*arc;
       break;
     case 'rise':
-      lifeFrame=u<.32?10:u<.67?9:8;
-      bodyScaleY=.91+.09*u;
-      legTuck=1-u;
-      head=.027*arc;
+      lifeFrame=u<.42?11:u<.72?9:8;
+      bodyScaleY=.94+.06*u;
+      legTuck=.38*(1-u);
+      head=.019*arc;
       break;
   }
   return {...cat,life:true,lifePhase:stage.phase,lifeFrame,action,
-    head,tail,ear,bob,breath,bodyScaleX,bodyScaleY,pawLift,legTuck,jawOpen,tongue,
+    head,tail,ear,bob,breath,bodyScaleX,bodyScaleY,bodyRoll,pawLift,legTuck,jawOpen,tongue,resting,
   };
 }
 

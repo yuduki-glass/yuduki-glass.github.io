@@ -3,13 +3,13 @@ import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
-import { createCatMotion } from './cat-motion.js?v=2';
-import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=3';
+import { createCatMotion } from './cat-motion.js?v=28';
+import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=4';
 import { createSpatialTravel } from './spatial-travel.mjs?v=3';
-import { createSpatialShelter } from './spatial-shelter.mjs?v=2';
-import { createSpatialPerch } from './spatial-perch.mjs?v=2';
-import { createCrowdMotion } from './spatial-crowd.mjs?v=1';
-import { createSpatialLife } from './spatial-life.mjs?v=1';
+import { createSpatialShelter } from './spatial-shelter.mjs?v=3';
+import { createSpatialPerch } from './spatial-perch.mjs?v=3';
+import { createCrowdMotion } from './spatial-crowd.mjs?v=2';
+import { createSpatialLife } from './spatial-life.mjs?v=2';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
 import { layoutVisibleCats } from './cat-layout.js?v=2';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
@@ -89,13 +89,13 @@ let rain = 0;
 let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
-const catMotion = createCatMotion();
-const spatialMotion = createSpatialMotion({ getRoutes: stageOneRoutes });
+const catMotion = createCatMotion({ quiet:true });
+const spatialMotion = createSpatialMotion({ getRoutes: stageOneRoutes, quiet:true });
 const spatialTravel = createSpatialTravel();
-const spatialShelter = createSpatialShelter();
-const spatialPerch = createSpatialPerch();
-const spatialCrowd = createCrowdMotion();
-const spatialLife = createSpatialLife();
+const spatialShelter = createSpatialShelter({ quiet:true });
+const spatialPerch = createSpatialPerch({ quiet:true });
+const spatialLife = createSpatialLife({ quiet:true });
+const spatialCrowd = createCrowdMotion({ quiet:true, mayStart:id=>spatialLife.mayMove(id) });
 const cosmeticExits = createCosmeticExits();
 let lastVisualCats = [];
 
@@ -521,9 +521,11 @@ function drawVisibleCats(light) {
   const baseCats = visualLayout.cats;
   const body = catMotion.sample(baseCats, positions.stateAt, elapsed * 1000);
   const visualTime = elapsed * 1000;
+  const hour = Number(nowInJapan.label.slice(0,2));
+  const night = hour < 6 || hour >= 19;
   const roaming = new Map(spatialMotion.sample(
     baseCats.filter(cat => !spatialTravel.isActive(cat.id) && !spatialShelter.isActive(cat.id) &&
-      !spatialPerch.isActive(cat.id)), visualTime,
+      !spatialPerch.isActive(cat.id)), visualTime, { night, rain },
   ).map(cat => [cat.id, cat]));
   const localCats = body.map(pose => {
     const path = roaming.get(pose.id);
@@ -549,7 +551,7 @@ function drawVisibleCats(light) {
   for (const cat of perched) if (cat.perching || cat.perchCompleted) blockedIds.add(cat.id);
   const uncrowded = spatialCrowd.sample(perched, visualTime, { baseCats, reducedMotion: paused, blockedIds });
   for (const cat of uncrowded) if (cat.crowdMoving || cat.crowdCompleted) blockedIds.add(cat.id);
-  const visualCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, blockedIds });
+  const visualCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, night, blockedIds });
   lastVisualCats = visualCats;
   writeVisibility(visibilityCounts(positions, visualCats));
   const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]

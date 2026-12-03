@@ -70,7 +70,7 @@ function legSafe(cat,a,b,neighbors,pad=0) {
   return true;
 }
 
-function plan(cat,cats,flavor,allowTrot) {
+function plan(cat,cats,flavor,allowTrot,quiet) {
   const origin=point(cat);
   const neighbors=stationaryNeighbors(cat.id,cats);
   if (!legSafe(cat,origin,origin,neighbors)) return null;
@@ -87,14 +87,16 @@ function plan(cat,cats,flavor,allowTrot) {
           !legSafe(cat,first,end,neighbors)) continue;
       const trot=allowTrot && magnitude===1 &&
         legSafe(cat,origin,first,neighbors,.006) && legSafe(cat,first,end,neighbors,.006);
-      return {id:cat.id,home:origin,route:[origin,first,end,first,origin],leg:0,
+      const route=quiet ? [origin,first,end,origin] : [origin,first,end,first,origin];
+      if(quiet&&!legSafe(cat,end,origin,neighbors)) continue;
+      return {id:cat.id,home:origin,route,leg:0,
         at:origin,homeward:false,pauseUntil:0,trail:0,trot};
     }
   }
   return null;
 }
 
-export function createCrowdMotion() {
+export function createCrowdMotion({quiet=false,mayStart=()=>true}={}) {
   let signature='', active=null, last=null, nextAt=0, turn=0;
   function clear() {signature='';active=null;last=null;nextAt=0;turn=0;}
 
@@ -104,7 +106,7 @@ export function createCrowdMotion() {
     const sameZone=fixtures.filter(c=>fixtures.some(o=>o.id!==c.id && o.zone===c.zone));
     const key=baseCats.map(c=>[c.id,c.zone,c.layer,c.x,c.y,c.lockPosition].join('/')).sort().join('|');
     if(signature!==key) {
-      signature=key;active=null;last=now;nextAt=now+600;turn=0;
+      signature=key;active=null;last=now;nextAt=now+(quiet ? 180000+seed(key)%240000 : 600);turn=0;
     }
     const dt=clamp((now-(last??now))/1000,0,.08);
     last=now;
@@ -117,27 +119,28 @@ export function createCrowdMotion() {
       for(let i=0;i<eligible.length;i++) {
         const cat=eligible[(slot+i)%eligible.length];
         const flavor=seed(key+':'+slot+':'+cat.id);
-        active=plan(cat,cats,flavor,flavor%19===0);
+        if(quiet && !mayStart(cat.id)) continue;
+        active=plan(cat,cats,flavor,flavor%(quiet?29:19)===0,quiet);
         if(active) break;
       }
-      if(!active) nextAt=now+1800;
+      if(!active) nextAt=now+(quiet?15000:1800);
     }
     if(!active) return cats;
     const cat=eligible.find(c=>c.id===active.id);
-    if(!cat) {active=null;nextAt=now+900;return cats;}
+    if(!cat) {active=null;nextAt=now+(quiet?180000:900);return cats;}
     const stage=active;
     const near=stationaryNeighbors(cat.id,cats);
     const was=stage.at;
     if (!legSafe(cat,was,was,near)) {
       // Another scene layer may change suddenly. Revert to the confirmed
       // parking layout rather than leave a moving obsolete/overlapping actor.
-      active=null;nextAt=now+1500;return cats;
+      active=null;nextAt=now+(quiet?180000:1500);return cats;
     }
-    let action='still', pace=1, gaitPhase=0, bob=0;
+    let action='still', pace=0, gaitPhase=0, bob=0;
     const stationary = now < stage.pauseUntil;
     if (!stationary) {
       const goal=stage.route[stage.leg+1];
-      if(!goal) { active=null; nextAt=now+950+seed(key+turn)%1250; return cats; }
+      if(!goal) { active=null; nextAt=now+(quiet?480000+seed(key+turn)%480000:950+seed(key+turn)%1250); return cats; }
       if(!legSafe(cat,was,goal,near)) {
         // Pause; if possible leave by the previously checked origin route.
         const backwards=stage.route.slice(0,stage.leg+1).reverse();
@@ -163,7 +166,7 @@ export function createCrowdMotion() {
         stage.at=p;
         if(d-travel<.01) {
           stage.leg++;
-          if(stage.leg===2 && !stage.homeward) stage.pauseUntil=now+700+seed(cat.id+turn)%700;
+          if(stage.leg===2 && !stage.homeward) stage.pauseUntil=now+(quiet?20000+seed(cat.id+turn)%28000:700+seed(cat.id+turn)%700);
         }
       }
     }

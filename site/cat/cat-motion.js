@@ -7,7 +7,7 @@ const seedOf = value => {
 };
 
 // Cosmetic state only. It never mutates the feed snapshot or persists to storage.
-export function createCatMotion() {
+export function createCatMotion({ quiet = false } = {}) {
   const actors = new Map();
   let lastFrame = 0;
 
@@ -64,6 +64,8 @@ export function createCatMotion() {
     if (explicit) {
       actor.action = source === 'crawl' ? 'crawl' : source;
       actor.remaining = 0;
+    } else if (quiet) {
+      actor.action = 'still';
     } else {
       actor.remaining -= dt;
       if (actor.remaining <= 0) {

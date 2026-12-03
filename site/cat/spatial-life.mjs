@@ -47,13 +47,29 @@ function seeded(id) {
   };
 }
 
-function plan(id){
+const QUIET_BOUNDS=Object.freeze({
+  stop:[20,100],stand:[25,170],look:[5,30],sniff:[3,15],
+  sit:[120,650],'forepaw-lick':[8,20],'face-wash':[12,35],groom:[30,160],
+  'low-rest':[300,1200],loaf:[300,1700],lie:[300,2300],
+  curl:[300,1100],sleep:[900,3450],
+});
+
+function plan(id, quiet, night, rain){
   const roll=seeded(id), stages=[];
   let duration=0;
   const add=([phase,minimum,maximum])=>{
-    const ms=(minimum+roll()*(maximum-minimum))*1000;
+    const bounds=quiet && QUIET_BOUNDS[phase];
+    if(bounds) [minimum,maximum]=bounds;
+    const bias=quiet && phase==='sleep' ? Math.min(.99,roll()*.80+(night?.12:0)+rain*.06) : roll();
+    const ms=(minimum+bias*(maximum-minimum))*1000;
     stages.push({phase,start:duration,end:duration+ms,variant:roll()});duration+=ms;
   };
+  if(quiet) {
+    // Each resident starts settled; deterministic offsets stagger the first wake.
+    const first=['sit','loaf','lie','sleep'][Number(id)%4];
+    add([first,0,0]);
+    if(first==='sleep')for(const row of ROUTINES.rest.slice(7,11))add(row);
+  }
   for(let round=0;round<3;round++){
     const selection=['observe','wash','stretch'];
     for(let i=selection.length-1;i>0;i--){
@@ -65,7 +81,7 @@ function plan(id){
     selection.splice((Number(id)*3+round)%4,0,'rest');
     for(const key of selection)for(const row of ROUTINES[key])add(row);
   }
-  const tempo=.82+roll()*.36;
+  const tempo=quiet ? 1 : .82+roll()*.36;
   return {stages,duration,tempo,entryPause:PAUSE_MS+roll()*610};
 }
 
@@ -79,10 +95,11 @@ function stageAt(stages,t){
   return stages[Math.min(lo,stages.length-1)];
 }
 
-function posture(cat,actor,rain){
+function posture(cat,actor,rain,forced){
   const t=actor.age*actor.tempo%actor.duration;
-  const stage=stageAt(actor.stages,t);
-  const u=clamp((t-stage.start)/(stage.end-stage.start),0,1), sec=(t-stage.start)/1000;
+  const stage=forced ?? stageAt(actor.stages,t);
+  const u=forced ? clamp(cat.rhythmProgress,0,1) : clamp((t-stage.start)/(stage.end-stage.start),0,1);
+  const sec=forced ? actor.age/1000 : (t-stage.start)/1000;
   const arc=Math.sin(Math.PI*u), sway=Math.sin(TAU*(sec*.34+stage.variant));
   const resting=heldRest.has(stage.phase);
   const respiration=.00028+stage.variant*.00011;
@@ -90,7 +107,9 @@ function posture(cat,actor,rain){
      .20*Math.sin(TAU*(actor.age*(respiration*.54)+stage.variant*.4));
   const swish=Math.sin(TAU*(sec*.53+stage.variant));
   const stroke=((Math.sin(TAU*(sec*1.8+stage.variant))+1)/2)**2;
-  const pulse=((Math.sin(TAU*(sec*(.48+.18*rain)+stage.variant*1.2))+1)/2)**12;
+  const microGate=heldRest.has(stage.phase) ?
+    Math.max(0,Math.sin(TAU*(sec/51+stage.variant)))*Math.max(0,Math.sin(TAU*(sec/83-stage.variant)))*3 : 1;
+  const pulse=microGate*((Math.sin(TAU*(sec*(.48+.18*rain)+stage.variant*1.2))+1)/2)**12;
   let head=.007*sway, tail=(resting ? .009:.017)*swish, breath=(resting ? .010:.006)*slowBreath;
   let ear=pulse*(resting ? .003:.012+rain*.008);
   let bob=resting ? .26*slowBreath:.08*sway;
@@ -229,13 +248,14 @@ function eligible(cat){
     !cat.airborne && !cat.onWall && !cat.occlusion;
 }
 
-export function createSpatialLife(){
+export function createSpatialLife({quiet=false}={}){
   const actors=new Map();
   let time=0;
   return {
+    mayMove(id){return !quiet || ['stand','stop','look'].includes(actors.get(String(id))?.phase);},
     clear(){actors.clear();},
     trackedCount(){return actors.size;},
-    sample(cats,nowMs,{reducedMotion=false,hidden=false,rain=0,blockedIds}={}){
+    sample(cats,nowMs,{reducedMotion=false,hidden=false,rain=0,night=false,blockedIds}={}){
       if(Number.isFinite(nowMs))time=Math.max(time,nowMs);
       if(reducedMotion||hidden){actors.clear();return cats;}
       const wet=Number.isFinite(rain)?clamp(rain,0,1):0;
@@ -246,9 +266,13 @@ export function createSpatialLife(){
         present.add(id);
         const allow=eligible(cat)&&!blockedIds?.has?.(id)&&!blockedIds?.has?.(cat.id);
         let actor=actors.get(id);
+        if(quiet&&actor&&(actor.zone!==cat.zone||actor.source!==cat.sourceAction)){
+          actors.delete(id);actor=null;
+        }
         if(!actor){
           if(!allow)return cat;
-          actor={...plan(id),age:0,lastTime:time,freeSince:time,wasFree:false};
+          actor={...plan(id,quiet,night,wet),age:0,lastTime:time,freeSince:time,wasFree:false,
+            zone:cat.zone,source:cat.sourceAction,variant:Number(id)*.091};
           actors.set(id,actor);
         }
         if(allow){
@@ -257,8 +281,11 @@ export function createSpatialLife(){
         }
         actor.lastTime=time;
         actor.wasFree=allow;
-        if(!allow||time-actor.freeSince<actor.entryPause)return cat;
-        return posture(cat,actor,wet);
+        if(!allow||(!quiet&&time-actor.freeSince<actor.entryPause))return cat;
+        const visual=posture(cat,actor,wet,quiet&&cat.rhythmPhase ?
+          {phase:cat.rhythmPhase,variant:actor.variant}:null);
+        actor.phase=visual.lifePhase;
+        return visual;
       });
       for(const id of actors.keys())if(!present.has(id))actors.delete(id);
       return result;

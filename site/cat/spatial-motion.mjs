@@ -64,7 +64,7 @@ function normalizeRoute(route, cat) {
   return points;
 }
 
-function program(points, cat, random) {
+function program(points, cat, random, quiet, night, rain) {
   const schedule = [];
   let time = 0, cycles = 0, facing = cat.facing === 1 ? 1 : -1;
   const speed = 32 + random() * 13; // scene pixels per second at nominal depth
@@ -73,7 +73,17 @@ function program(points, cat, random) {
     schedule.push({ ...stage, start: time, end: time + duration });
     time += duration;
   };
-  add(.9 + random() * 1.8, { location: points[0], action: 'look', facing, cycles });
+  const hold = (seconds, location, phase) =>
+    add(seconds, { location, action: phase === 'sit' || phase === 'loaf' ? 'sit' :
+      phase === 'sleep' || phase === 'lie' ? phase : phase === 'look' ? 'look' : 'still', rhythmPhase: phase, facing, cycles });
+  const sleeper = Number(cat.id) % 3 === 0 || ((night || rain>.6) && Number(cat.id)%4===1);
+  if (quiet) hold(sleeper ? 900 + random() * 1800 : 120 + random() * 780,
+    points[0], sleeper ? 'sleep' : 'sit');
+  if (quiet && sleeper) {
+    hold(2.7, points[0], 'wake');hold(2, points[0], 'wake-yawn');
+    hold(2.6, points[0], 'wake-stretch');hold(2, points[0], 'rise');
+  }
+  else add(.9 + random() * 1.8, { location: points[0], action: 'look', facing, cycles });
   for (const [i, location] of points.entries()) {
     const target = points[(i + 1) % points.length];
     const dx = target.x - location.x;
@@ -84,7 +94,25 @@ function program(points, cat, random) {
     const segmentCycles = distance / (49 * depthScale);
     add(duration, { location, target, action: 'walk', facing, cycles, segmentCycles });
     cycles += segmentCycles;
-    if (i === points.length - 1) {
+    if (quiet) {
+      if (i === points.length - 1) {
+        if (random() < .65) {
+          hold(10 + random()*8, target, 'forepaw-lick');
+          hold(13 + random()*15, target, 'face-wash');
+          hold(30 + random()*115, target, 'groom');
+          hold(120 + random()*480, target, 'sit');
+        }
+        hold(20 + random() * 100, target, 'look');
+      } else if (i === Math.floor(points.length/2)) {
+        const phase = ['sit','loaf','lie'][Number(cat.id)%3] ?? 'sit';
+        hold(phase === 'sit' ? 120 + random() * 780 : 300 + random() * 900, target, phase);
+      } else if (i % 3 === 1) {
+        hold(3 + random()*12, target, 'sniff');
+      } else {
+        // A continuous outing can contain several adjacent legs.
+        hold(5 + random()*20, target, 'look');
+      }
+    } else if (i === points.length - 1) {
       const posture = random() < .58 ? 'sit' : 'sleep';
       const usualRest = 10 + random() * 13;
       // Some individuals use a less active routine. The pause remains a
@@ -116,15 +144,16 @@ function evaluate(actor, nowMs, cat) {
     x: stage.target ? stage.location.x + (stage.target.x - stage.location.x) * progress : stage.location.x,
     y: stage.target ? stage.location.y + (stage.target.y - stage.location.y) * progress : stage.location.y,
     facing: stage.facing, action: stage.action, gaitPhase, pace, stride,
+    ...(stage.rhythmPhase ? {rhythmPhase:stage.rhythmPhase, rhythmProgress:u} : {}),
     bob: Math.abs(stride) * 1.15,
   };
 }
 
-export function createSpatialMotion({ getRoutes = stageOneRoutes } = {}) {
+export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false } = {}) {
   const actors = new Map();
   let time = 0;
   return {
-    sample(cats, nowMs) {
+    sample(cats, nowMs, {night=false,rain=0} = {}) {
       if (Number.isFinite(nowMs)) time = Math.max(time, nowMs);
       const present = new Set();
       const visual = cats.map(cat => {
@@ -145,9 +174,11 @@ export function createSpatialMotion({ getRoutes = stageOneRoutes } = {}) {
             actors.delete(key);
             return cat;
           }
-          const selected = candidates[Math.floor(random() * candidates.length)];
+          // Use a surveyed closed loop rather than reversing at a dead end.
+          const choices = quiet && getRoutes === stageOneRoutes ? candidates.slice(0,2) : candidates;
+          const selected = choices[Math.floor(random() * choices.length)];
           actor = {
-            ...program(selected, cat, random), zone: cat.zone,
+            ...program(selected, cat, random, quiet, night, rain), zone: cat.zone,
             anchor: { x: cat.x, y: cat.y }, startMs: time,
           };
           actors.set(key, actor);

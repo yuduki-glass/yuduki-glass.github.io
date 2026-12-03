@@ -27,7 +27,12 @@ function defaultCadence({id,ageMs,sinceEndMs,rain}) {
   return ageMs>=initial && sinceEndMs>=period;
 }
 
-function program(cat,rain) {
+function ageEnough(time,clock,rain){
+  return time-clock.seenAt >= (420000-240000*rain) &&
+    time-clock.endedAt >= (1500000-420000*rain);
+}
+
+function program(cat,rain,quiet) {
   const stages=[], seed=hash(key(cat)), direction=cat.facing===1?1:-1;
   let t=0, facing=direction, cycle=Number.isFinite(cat.gaitPhase)?cat.gaitPhase:0;
   const add=(ms,data)=>{
@@ -45,13 +50,13 @@ function program(cat,rain) {
   };
   add(110,{a:cat,phase:'settle',action:cat.action??'still',prior:cat});
   steps(stageTwoShelterPath,'ingress');
-  const dwell=clamp(3100+(seed%1810)+rain*1900,3000,7000);
+  const dwell=quiet ? 300000+seed%720000+rain*720000 : clamp(3100+(seed%1810)+rain*1900,3000,7000);
   add(dwell,{a:stageTwoShelterPath.at(-1),phase:'shelter',action:'crawl'});
   steps([...stageTwoShelterPath].reverse(),'egress');
   facing=direction;
   add(155,{a:anchor,phase:'settle-after',action:'still'});
   add(1500,{a:anchor,phase:'stretch-after',action:'stretch'});
-  return t<=maxDuration?{stages,duration:t}:null;
+  return t<=(quiet ? 1820000 : maxDuration)?{stages,duration:t}:null;
 }
 
 function evaluate(episode,age,cat) {
@@ -77,7 +82,7 @@ function evaluate(episode,age,cat) {
 const qualifies=cat=>cat.layer==='street'&&!cat.lockPosition&&!cat.traveling&&!cat.perching &&
   (cat.sourceAction??(cat.spatial?'still':cat.action??'still'))==='still';
 
-export function createSpatialShelter({mayStart=defaultCadence}={}) {
+export function createSpatialShelter({mayStart=defaultCadence,quiet=false}={}) {
   const clocks=new Map();
   let active=null,time=0;
   return {
@@ -103,8 +108,10 @@ export function createSpatialShelter({mayStart=defaultCadence}={}) {
       const sinceEndMs=time-clock.endedAt;
       if(!active&&distance(eligible,anchor)<.06&&sinceEndMs>=minCooldown &&
           !['sleep','lie'].includes(eligible.action) &&
+          (!quiet || ((!eligible.rhythmPhase || eligible.rhythmPhase==='look') &&
+            ageEnough(time,clock,wet))) &&
           mayStart({id,cat:eligible,nowMs:time,ageMs:time-clock.seenAt,sinceEndMs,rain:wet})){
-        const episode=program(eligible,wet);
+        const episode=program(eligible,wet,quiet);
         if(episode)active={id,...episode,startMs:time};else clock.endedAt=time;
       }
       if(!active)return cats;

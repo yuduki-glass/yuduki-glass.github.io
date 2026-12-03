@@ -49,7 +49,7 @@ function safeGeometry(geometry) {
   return {approach,shelf,returnPath};
 }
 
-function createProgram(cat, geometry) {
+function createProgram(cat, geometry, quiet) {
   const speed=33+stableHash(String(cat.id))%12;
   const stages=[];
   let time=0, cycle=Number.isFinite(cat.gaitPhase)?cat.gaitPhase:0;
@@ -84,15 +84,15 @@ function createProgram(cat, geometry) {
   add(340,{a:wallIn,phase:'land-on-wall',action:'land',supported:true});
   walk(shelf,'wall',true);
   add(1300,{a:wallOut,phase:'settle-on-wall',action:'sit',supported:true});
-  add(2600,{a:wallOut,phase:'groom-on-wall',action:'groom',supported:true});
-  add(2700,{a:wallOut,phase:'rest',action:'sit',supported:true});
+  add(quiet ? 30000+stableHash(String(cat.id))%65000 : 2600,{a:wallOut,phase:'groom-on-wall',action:'groom',supported:true});
+  add(quiet ? 180000+stableHash(String(cat.id))%1020000 : 2700,{a:wallOut,phase:'rest',action:'sit',supported:true});
   walk([...shelf].reverse(),'wall-return',true);
   face(wallIn,land);
   add(350,{a:wallIn,phase:'crouch-on-wall',action:'crawl',supported:true});
   add(FLIGHT_MS,{a:wallIn,b:land,phase:'jump-down',action:'jump',arc:ARC_HEIGHT});
   add(335,{a:land,phase:'land-on-street',action:'land'});
   walk(returnPath,'return');
-  return time<=MAX_DURATION?{stages,duration:time}:null;
+  return time<=(quiet ? 1350000 : MAX_DURATION)?{stages,duration:time}:null;
 }
 
 function evaluate(actor,ageMs,cat) {
@@ -125,7 +125,7 @@ const qualifies = cat => cat.zone==='ALLEY' && cat.layer==='street' &&
   !cat.lockPosition && !cat.traveling && !cat.sheltering && !cat.concealed &&
   (cat.sourceAction??(cat.spatial?'still':cat.action??'still'))==='still';
 
-export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = defaultCadence} = {}) {
+export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = defaultCadence, quiet = false} = {}) {
   const route=safeGeometry(geometry), timers=new Map();
   let active=null, time=0;
   return {
@@ -150,9 +150,11 @@ export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = de
       const clock=timers.get(id);
       const sinceEndMs=time-clock.endedAt;
       if(!active && anchorMatch(eligible) && !['sleep','lie'].includes(eligible.action) && sinceEndMs>=MIN_COOLDOWN &&
+          (!quiet || ((!eligible.rhythmPhase || eligible.rhythmPhase==='look') &&
+            time-clock.seenAt>=480000 && sinceEndMs>=1800000)) &&
           mayStart({id,cat:eligible,nowMs:time,ageMs:time-clock.seenAt,
             sinceEndMs,stateAt})){
-        const program=createProgram(eligible,route);
+        const program=createProgram(eligible,route,quiet);
         if(program){active={id,...program,startMs:time};clock.visits++;}else clock.endedAt=time;
       }
       if(!active)return cats;

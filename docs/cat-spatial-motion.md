@@ -29,3 +29,23 @@ The ALLEY vignette follows the paved route to the low foreground stone cap, then
 ## Stage 4: quiet activity and shared ground
 
 The body presentation is scheduled locally by ID, and uses the existing atlas with subtle pose and breathing/ear/tail variation rather than adding network loads. It does not override explicit source actions, verified changes, under-car shelter, or wall scenes. Shared-area motion uses the fixed collision-aware layout and short tested ground clearance; when clearance cannot be established cats keep their separate resting positions. The crowded-area effect does not imply competition or social ties. Narrow viewports use a slower presentation cadence; visibility updates never change weather/position polling. Changes can be rolled back by reverting the Stage 4 Web commit.
+
+### Quiet rhythm (v28)
+The browser opts into `quiet:true` for body state, surveyed movement, crowd,
+shelter and perch. No feed field, Cat ID, atlas size, geography or schedule is
+changed. Reverting this release commit restores the prior visuals without
+reverting the v3 feed, weather code or LINE.
+- Solo: starts seated (2–15 min) or sleeping (15–45 min), then walks at the
+  existing depth-scaled speed on the surveyed loop, with multi-minute rest
+  away from the anchor. Washing can end in a seated hold rather than a walk.
+- Crowd: the first attempt is delayed 3–7 min; completed attempts wait 8–16
+  min. Only a freely standing/looking cat can start. A safe returning loop
+  uses a different line rather than retracing the outgoing steps where possible.
+- Shelter: about 5–29 min (rain extends the hold); perch: about 3–20 min
+  supported, after a grooming bout. Cooldowns are at least 18–25 min for
+  shelter (depending on rain) and 30 min for perch. Changed authoritative
+  location/action still preempts a vignette.
+- Postures progress on the existing foreground animation clock, expressed in
+  milliseconds, without accelerated animation time. Background tabs and
+  sleep do not fast-forward the staged cats; the forecast and latest feed
+  still refresh on resume. The motion code never writes to the feed.

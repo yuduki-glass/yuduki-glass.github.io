@@ -1,0 +1,62 @@
+name: Cat quiet rhythm isolated real-time check
+
+on:
+  push:
+    branches: [dot/cat-rhythm-soak]
+    paths: [.github/workflows/cat-rhythm-soak.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [day, night, rain]
+        version: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/cat-playwright" --no-audit --no-fund --ignore-scripts playwright@1.62.1
+          "$RUNNER_TEMP/cat-playwright/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Observe 30 minutes in real time
+        env:
+          CAT_CASE: ${{ matrix.scene }}
+          CAT_VERSION: ${{ matrix.version }}
+          CAT_SOAK_MINUTES: '30'
+        run: |
+          if [ "$CAT_VERSION" = before ]; then
+            git worktree add --detach "$RUNNER_TEMP/cat-before" 0c4646d241a8ec9dc88fef1157fa5d219e5c7773
+            export CAT_ROOT="$RUNNER_TEMP/cat-before/site"
+          else
+            export CAT_ROOT="$GITHUB_WORKSPACE/site"
+          fi
+          export NODE_PATH="$RUNNER_TEMP/cat-playwright/node_modules"
+          export CAT_LOG="$RUNNER_TEMP/cat-soak.jsonl"
+          node scripts/cat-rhythm-soak.cjs
+      - name: Summarize real seconds and sampled walk time
+        if: always()
+        run: |
+          node - <<'JS'
+          const fs=require('node:fs'),p=process.env.RUNNER_TEMP+'/cat-soak.jsonl';
+          if(!fs.existsSync(p)) { console.log('No samples'); process.exit(1); }
+          const r=fs.readFileSync(p,'utf8').trim().split('\n').map(JSON.parse);
+          const data=r.filter(x=>x.type==='actors'), check=r.filter(x=>x.type!=='actors');
+          const a=data.flatMap(x=>x.actors);
+          const motion=a.filter(x=>['trot','walk'].includes(x.action)).length;
+          const failure=check.filter(x=>['failed','page-error'].includes(x.type));
+          const result={first:check[0],last:check.at(-1),sampleCount:data.length,shareSamplesWalking:a.length?motion/a.length:null,failures:failure};
+          console.log(JSON.stringify(result));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'```json\n'+JSON.stringify(result,null,2)+'\n```\n');
+          if(failure.length||result.last?.type!=='complete'||result.last.elapsedSeconds<1800)process.exit(1);
+          JS

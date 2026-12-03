@@ -55,25 +55,48 @@ function overlap(a, b) {
     Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 }
 
-export function layoutVisibleCats(cats) {
+const scenicRest = {
+  ALLEY:[[.450,.860],[.513,.817],[.625,.73],[.723,.651],[.774,.731],[.779,.80],[.706,.84],[.540,.905]],
+  LOT:[[.490,.672],[.510,.664],[.472,.702],[.435,.705],[.450,.677],[.499,.685]],
+};
+const scenicAlley=[[.42,.846],[.513,.785],[.59,.700],[.728,.626],[.764,.617],
+  [.804,.725],[.833,.812],[.755,.876],[.563,.925],[.443,.909]];
+const samePin=(a,b)=>Math.abs(a.x-b.x)<1e-6&&Math.abs(a.y-b.y)<1e-6;
+function scenicAllowed(cat,x,y) {
+  const a=envelopes[cat.zone]?.anchor;
+  return cat.zone==='ALLEY'&&cat.layer==='street'&&a&&
+    Math.abs(cat.x-a[0])<1e-6&&Math.abs(cat.y-a[1])<1e-6&&inPolygon(x,y,scenicAlley);
+}
+
+export function layoutVisibleCats(cats,{neighborhood=false,previous=[]}={}) {
   const counts = new Map();
   const anchorKey = cat => `${cat.x},${cat.y},${cat.layer}`;
   for (const cat of cats) counts.set(anchorKey(cat), (counts.get(anchorKey(cat)) || 0) + 1);
   const placed = [];
+  const old=new Map(previous.map(c=>[c.id,c]));
   const ordered = [...cats].sort((a, b) => {
     const aOther = Number(counts.get(anchorKey(a)) > 1), bOther = Number(counts.get(anchorKey(b)) > 1);
     return aOther - bOther || a.sprite - b.sprite;
   });
   for (const cat of ordered) {
     const crowded = counts.get(anchorKey(cat)) > 1;
-    const candidates = [[cat.x, cat.y], ...(crowded ? envelopes[cat.zone]?.slots || [] : [])];
+    const spots=crowded&&neighborhood ? scenicRest[cat.zone]??[] : [];
+    const stable=old.get(cat.id);
+    const stay=stable&&cat.zone===stable.zone&&cat.layer===stable.layer&&
+      samePin({x:stable.anchorX,y:stable.anchorY},cat)&&stable.lockPosition===crowded;
+    const index=(cat.sprite*3+1)%Math.max(1,spots.length);
+    const preference=spots[index];
+    const candidates = [[cat.x, cat.y], ...spots,
+      ...(crowded ? envelopes[cat.zone]?.slots || [] : []), ...(stay ? [[stable.x,stable.y]] : [])];
     let best;
     for (const [x, y] of candidates) {
-      if (!placementAllowed(cat, x, y)) continue;
+      if (!placementAllowed(cat, x, y) && !(neighborhood&&scenicAllowed(cat,x,y))) continue;
       const rect = spriteRect(cat, x, y);
       const score = placed.reduce((sum, p) => sum + overlap(rect, p.rect) * 3000 +
         (x === p.cat.x && y === p.cat.y ? 1000 : 0), 0) +
-        Math.hypot(x - cat.x, y - cat.y) * .015;
+        (preference ? Math.hypot(x-preference[0],y-preference[1])*.04 :
+        Math.hypot(x-cat.x,y-cat.y)*.015) -
+        (stay && x===stable.x&&y===stable.y ? .04 : 0);
       if (!best || score < best.score) best = { score, rect, x, y };
     }
     placed.push({ rect: best.rect, cat: { ...cat,

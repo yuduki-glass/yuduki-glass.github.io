@@ -43,6 +43,32 @@ export function stageOneRoutes(cat) {
   return routes && same(routes[0][0], cat) ? routes : [];
 }
 
+
+// Labels are on the fixed art plate, not a reconstruction of engine locations.
+// All loops start at the existing surveyed contact point. The far mouth ends
+// before the turn disappears behind buildings. Near curb rests sit on asphalt.
+const NEIGHBORHOOD = Object.freeze({
+  ALLEY:Object.freeze([
+    Object.freeze([[.570,.760],[.530,.800],[.495,.833],[.454,.868],[.421,.904],
+      [.523,.916],[.654,.888],[.746,.846],[.766,.805],[.678,.779]].map(point)),
+    Object.freeze([[.570,.760],[.621,.733],[.670,.708],[.715,.678],[.721,.649],
+      [.729,.627],[.742,.643],[.739,.672],[.721,.704],[.663,.748],[.608,.781]].map(point)),
+    Object.freeze([[.570,.760],[.616,.767],[.677,.778],[.741,.788],[.775,.804],
+      [.772,.768],[.763,.729],[.747,.708],[.695,.728],[.626,.746]].map(point)),
+  ]),
+  LOT:Object.freeze([
+    Object.freeze([[.450,.665],[.461,.674],[.478,.679],[.493,.682],[.502,.676],
+      [.493,.670],[.479,.670],[.467,.673]].map(point)),
+    Object.freeze([[.450,.665],[.459,.679],[.475,.691],[.482,.694],[.471,.702],
+      [.445,.712],[.443,.695],[.448,.679]].map(point)),
+  ]),
+});
+export const neighborhoodLoops=NEIGHBORHOOD;
+export function neighborhoodRoutes(cat) {
+  if(!stageOneRoutes(cat).length)return [];
+  return NEIGHBORHOOD[cat.zone];
+}
+
 function seeded(key) {
   let state = 2166136261;
   for (let i = 0; i < key.length; i++) state = Math.imul(state ^ key.charCodeAt(i), 16777619);
@@ -64,7 +90,7 @@ function normalizeRoute(route, cat) {
   return points;
 }
 
-function program(points, cat, random, quiet, night, rain) {
+function program(points, cat, random, quiet, night, rain, neighborhood=false) {
   const schedule = [];
   let time = 0, cycles = 0, facing = cat.facing === 1 ? 1 : -1;
   const speed = 32 + random() * 13; // scene pixels per second at nominal depth
@@ -83,7 +109,8 @@ function program(points, cat, random, quiet, night, rain) {
     hold(2.7, points[0], 'wake');hold(2, points[0], 'wake-yawn');
     hold(2.6, points[0], 'wake-stretch');hold(2, points[0], 'rise');
   }
-  else add(.9 + random() * 1.8, { location: points[0], action: 'look', facing, cycles });
+  if(neighborhood) hold(20+random()*65,points[0],'look');
+  else if(!quiet || !sleeper) add(.9 + random() * 1.8, { location: points[0], action: 'look', facing, cycles });
   for (const [i, location] of points.entries()) {
     const target = points[(i + 1) % points.length];
     const dx = target.x - location.x;
@@ -96,6 +123,7 @@ function program(points, cat, random, quiet, night, rain) {
     cycles += segmentCycles;
     if (quiet) {
       if (i === points.length - 1) {
+        if(neighborhood) hold(20+random()*30,target,'look');
         if (random() < .65) {
           hold(10 + random()*8, target, 'forepaw-lick');
           hold(13 + random()*15, target, 'face-wash');
@@ -103,14 +131,15 @@ function program(points, cat, random, quiet, night, rain) {
           hold(120 + random()*480, target, 'sit');
         }
         hold(20 + random() * 100, target, 'look');
-      } else if (i === Math.floor(points.length/2)) {
+      } else if (i === Math.floor(points.length/2)-(neighborhood ? 1 : 0)) {
         const phase = ['sit','loaf','lie'][Number(cat.id)%3] ?? 'sit';
-        hold(phase === 'sit' ? 120 + random() * 780 : 300 + random() * 900, target, phase);
+        hold((phase === 'sit' ? 120 + random()*780 : 300 + random()*900)+(neighborhood?64:0),target,phase);
       } else if (i % 3 === 1) {
         hold(3 + random()*12, target, 'sniff');
       } else {
         // A continuous outing can contain several adjacent legs.
-        hold(5 + random()*20, target, 'look');
+        const pause=5+random()*20;
+        if(!neighborhood || i%2===0)hold(pause,target,'look');
       }
     } else if (i === points.length - 1) {
       const posture = random() < .58 ? 'sit' : 'sleep';
@@ -149,11 +178,12 @@ function evaluate(actor, nowMs, cat) {
   };
 }
 
-export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false } = {}) {
-  const actors = new Map();
+export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false, neighborhood = false } = {}) {
+  const actors = new Map(), seen = new Set();
   let time = 0;
   return {
-    sample(cats, nowMs, {night=false,rain=0} = {}) {
+    clear(){actors.clear();seen.clear();},
+    sample(cats, nowMs, {night=false,rain=0,parkedIds} = {}) {
       if (Number.isFinite(nowMs)) time = Math.max(time, nowMs);
       const present = new Set();
       const visual = cats.map(cat => {
@@ -176,16 +206,56 @@ export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false 
           }
           // Use a surveyed closed loop rather than reversing at a dead end.
           const choices = quiet && getRoutes === stageOneRoutes ? candidates.slice(0,2) : candidates;
-          const selected = choices[Math.floor(random() * choices.length)];
-          actor = {
-            ...program(selected, cat, random, quiet, night, rain), zone: cat.zone,
-            anchor: { x: cat.x, y: cat.y }, startMs: time,
-          };
+          const preferred = neighborhood ? (Number(key)+Math.floor(random()*choices.length)) % choices.length :
+            Math.floor(random() * choices.length);
+          const selected=choices[Number.isInteger(preferred)?preferred:0];
+          const itinerary=program(selected,cat,random,quiet,night,rain,neighborhood);
+          if(neighborhood&&choices.length>1){
+            // Return to a favored route, but not every time: each alternative
+            // is itself a surveyed, grounded path with a full rest interval.
+            for(const route of [selected,...choices.filter(r=>r!==selected)]){
+              const leg=program(route,cat,random,quiet,night,rain,true);
+              for(const st of leg.schedule)itinerary.schedule.push({...st,start:st.start+itinerary.time,
+                end:st.end+itinerary.time,cycles:st.cycles+itinerary.cycles});
+              itinerary.time+=leg.time;itinerary.cycles+=leg.cycles;
+            }
+          }
+          const signature=key+':'+cat.zone;
+          let offset=0;
+          // A first view can catch the cat already settled, not all at the arrival pin.
+          // Resuming after a vignette or after an in-view roster change starts at its anchor.
+          if(neighborhood && /^(0[1-9]|10)$/.test(key) && !seen.has(signature)){
+            seen.add(signature);
+            if(itinerary.schedule[0].rhythmPhase!=='sleep'){
+              // Give the off-anchor start the same initial rest duration (not a truncated dwell).
+              const stop=itinerary.schedule.find(st=>st.rhythmPhase &&
+                ['sit','loaf','lie'].includes(st.rhythmPhase)&&!same(st.location,cat));
+              if(stop){
+                const selectedRest=itinerary.schedule[0];
+                const extension=Math.max(0,selectedRest.end-(stop.end-stop.start));
+                if(extension){
+                  for (const st of itinerary.schedule) {
+                    if(st.start>stop.start){st.start+=extension;st.end+=extension;}
+                  }
+                  stop.end+=extension;
+                  itinerary.time+=extension;
+                }
+                offset=stop.start*1000;
+              }
+            }
+          }
+          actor = {...itinerary,zone:cat.zone,anchor:{x:cat.x,y:cat.y},startMs:time-offset,lastSample:time};
           actors.set(key, actor);
         }
+        actor.lastSample=time;
         return evaluate(actor, time, cat);
       });
-      for (const key of actors.keys()) if (!present.has(key)) actors.delete(key);
+      for(const [key,actor] of actors) if(!present.has(key)){
+        if(neighborhood&&parkedIds?.has(key)){
+          actor.startMs+=Math.max(0,time-actor.lastSample);
+          actor.lastSample=time;
+        } else actors.delete(key);
+      }
       return visual;
     },
   };

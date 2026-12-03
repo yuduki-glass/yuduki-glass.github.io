@@ -1,6 +1,6 @@
 // Presentation-only travel between two separately confirmed observations.
 // No route is evidence of what happened between the two checkpoints.
-import { stageOneRoutes } from './spatial-motion.mjs?v=3';
+import { stageOneRoutes } from './spatial-motion.mjs?v=5';
 
 const WIDTH = 1672, HEIGHT = 941;
 const HOUR = 60 * 60 * 1000;
@@ -35,10 +35,10 @@ function progressOnSegment(p, a, b) {
                (dx * dx + dy * dy), 0, 1);
 }
 
-function onRouteApproach(from, pose, anchor) {
+function onRouteApproach(from, pose, anchor, getLocalRoutes) {
   if (close(pose, anchor)) return [pose, anchor];
   if (!pose.spatial) return null;
-  const surveyed = stageOneRoutes(from);
+  const surveyed = getLocalRoutes(from);
   let best;
   for (const route of surveyed) {
     for (let i = 0; i < route.length; i++) {
@@ -46,11 +46,12 @@ function onRouteApproach(from, pose, anchor) {
       const t = progressOnSegment(pose, a, b);
       const p = { x: a.x + (b.x - a.x)*t, y: a.y + (b.y - a.y)*t };
       if (!close(pose, p, .24)) continue;
-      const points = [pose, p, ...route.slice(i + 1), anchor];
-      let cost = points.slice(1).reduce((acc, node, j) => acc + distance(node, points[j]), 0);
-      if (pose.action === 'walk' && Math.abs(b.x - a.x) > .003 &&
-          Math.sign(b.x - a.x) !== pose.facing) cost += 65;
-      if (!best || cost < best.cost) best = { points, cost };
+      for(const [heading,stops] of [[1,route.slice(i+1)],[-1,route.slice(1,i+1).reverse()]]){
+        const points=[pose,p,...stops,anchor];
+        let cost=points.slice(1).reduce((sum,node,j)=>sum+distance(node,points[j]),0);
+        if(pose.action==='walk'&&Math.abs(b.x-a.x)>.003&&heading*Math.sign(b.x-a.x)!==pose.facing)cost+=65;
+        if(!best||cost<best.cost)best={points,cost};
+      }
     }
   }
   return best?.points ?? null;
@@ -121,7 +122,7 @@ function evaluate(travel, age, cat) {
 const isAvailable = snapshot => snapshot?.status === 'available' && Array.isArray(snapshot.cats);
 const eligibleAction = cat => (cat.sourceAction ?? cat.action ?? 'still') === 'still';
 
-export function createSpatialTravel({ getRoute = stageTwoRoute, selectUnderCar = chooseUnderCar } = {}) {
+export function createSpatialTravel({ getRoute = stageTwoRoute, selectUnderCar = chooseUnderCar, getLocalRoutes = stageOneRoutes } = {}) {
   const active = new Map();
   let lastAccepted = NaN, time=0;
   return {
@@ -173,7 +174,7 @@ export function createSpatialTravel({ getRoute = stageTwoRoute, selectUnderCar =
       const routeZones = new Set([from.zone,to.zone]);
       const crowded = [...previous.cats,...next.cats].some(c=>key(c)!==id && routeZones.has(c.zone));
       if (crowded) return;
-      const approach=onRouteApproach(from,pose,route[0]);
+      const approach=onRouteApproach(from,pose,route[0],getLocalRoutes);
       if (!approach) return;
       const travel=scheduleTravel({...candidate,approach,
         takeUnderCar:selectUnderCar({...candidate,stateMs})});

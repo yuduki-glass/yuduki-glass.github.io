@@ -49,3 +49,24 @@ reverting the v3 feed, weather code or LINE.
   milliseconds, without accelerated animation time. Background tabs and
   sleep do not fast-forward the staged cats; the forecast and latest feed
   still refresh on resume. The motion code never writes to the feed.
+
+### Neighborhood routes (v29)
+These are Web-only footpoint coordinates on the fixed image, with no
+meaning as engine coordinates. `neighborhoodLoops` lists all available
+ground waypoints and their verified connections, `scenicRest` lists
+crowded rest pins, and `stageThreeGeometry` and `stageTwoShelterPath`
+retain the low left ledge and under-bumper paths.
+- ALLEY: near roadway, across the foreground, middle and far mouth, and
+  right road edge (not the right stone wall). LOT: drive/front apron and
+  outer edge; no path across adjoining ALLEY simply to fill the image.
+- ID deterministically favors one route twice per itinerary; other routes
+  remain available. The first view can open on a full-duration rest away
+  from the representative point. A valid same-area reread keeps that pose.
+- One eligible ALLEY cat can take the existing climb at a grounded look
+  opportunity after a rest, after 8 minutes of visible eligibility, with
+  at least 30 minutes from the previous visit's end. Route time pauses
+  during a climb or shelter visit, then continues back at the same pin.
+  The right wall, loading platform, and indoor/air-conditioner territory
+  remain excluded when a physically grounded route cannot be certified.
+- A scope-limited revert of v29 returns to v28. Feed, simulation and
+  layout's sprite sizing remain unchanged.

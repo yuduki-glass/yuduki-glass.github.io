@@ -125,7 +125,7 @@ const qualifies = cat => cat.zone==='ALLEY' && cat.layer==='street' &&
   !cat.lockPosition && !cat.traveling && !cat.sheltering && !cat.concealed &&
   (cat.sourceAction??(cat.spatial?'still':cat.action??'still'))==='still';
 
-export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = defaultCadence, quiet = false} = {}) {
+export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = defaultCadence, quiet = false, neighborhood = false} = {}) {
   const route=safeGeometry(geometry), timers=new Map();
   let active=null, time=0;
   return {
@@ -150,6 +150,7 @@ export function createSpatialPerch({geometry = stageThreeGeometry, mayStart = de
       const clock=timers.get(id);
       const sinceEndMs=time-clock.endedAt;
       if(!active && anchorMatch(eligible) && !['sleep','lie'].includes(eligible.action) && sinceEndMs>=MIN_COOLDOWN &&
+          (!neighborhood || !eligible.walking && eligible.rhythmPhase==='look') &&
           (!quiet || ((!eligible.rhythmPhase || eligible.rhythmPhase==='look') &&
             time-clock.seenAt>=480000 && sinceEndMs>=1800000)) &&
           mayStart({id,cat:eligible,nowMs:time,ageMs:time-clock.seenAt,

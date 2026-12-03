@@ -1,0 +1,210 @@
+// Quiet, browser-only posture choreography for stationary observed cats.
+// It does not alter the snapshot, location, route, or any observed behavior.
+const TAU=2*Math.PI;
+const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
+const free=new Set(['still','look','stand','sit','sleep','lie','groom']);
+const PAUSE_MS=650;
+const identified=/^(?:0[1-9]|10)$/;
+const idOf=cat=>{
+  const source=cat?.id ?? (Number.isInteger(cat?.sprite)?String(cat.sprite+1).padStart(2,'0'):'');
+  return identified.test(String(source))?String(source):null;
+};
+
+const ROUTINES=Object.freeze({
+  observe: [
+    ['stop',.9,2.1],['look',3.4,7.5],['sniff',1.2,3.1],['stand',2.7,7.2],
+  ],
+  wash: [
+    ['sit',2,4.5],['forepaw-lick',1.7,3.5],['face-wash',2.7,5.1],
+    ['groom',3.6,8.6],['look',1.7,4.7],['stand',2.4,4.8],
+  ],
+  stretch: [
+    ['stop',.85,1.7],['yawn',1.4,2.5],['stretch',1.8,3.2],['stand',3.4,7.8],
+  ],
+  rest: [
+    ['sit',2.6,6.8],['loaf',7,17],['lie',4,12],['sleep',21,58],
+    ['rise',1.5,2.65],['look',1.4,2.8],['stand',3.2,7.2],
+  ],
+});
+
+const frameByPhase=Object.freeze({
+  stop:8,stand:8,look:8,sniff:11,sit:9,
+  'forepaw-lick':12,'face-wash':12,groom:12,stretch:11,yawn:8,
+  loaf:9,lie:10,sleep:10,rise:9,
+});
+export const lifePhases=Object.freeze(Object.keys(frameByPhase));
+
+function seeded(id) {
+  let value=2166136261;
+  for(let i=0;i<id.length;i++)value=Math.imul(value^id.charCodeAt(i),16777619);
+  return ()=>{
+    value=(Math.imul(value,1664525)+1013904223)>>>0;
+    return value/4294967296;
+  };
+}
+
+function plan(id){
+  const roll=seeded(id), stages=[];
+  let duration=0;
+  const add=([phase,minimum,maximum])=>{
+    const ms=(minimum+roll()*(maximum-minimum))*1000;
+    stages.push({phase,start:duration,end:duration+ms,variant:roll()});duration+=ms;
+  };
+  for(let round=0;round<3;round++){
+    const selection=['observe','wash','stretch','rest'];
+    for(let i=selection.length-1;i>0;i--){
+      const j=Math.floor(roll()*(i+1));
+      [selection[i],selection[j]]=[selection[j],selection[i]];
+    }
+    for(const key of selection)for(const row of ROUTINES[key])add(row);
+  }
+  const tempo=.82+roll()*.36;
+  return {stages,duration,tempo,entryPause:PAUSE_MS+roll()*610};
+}
+
+// Search is bounded by the small, immutable per-actor sequence.
+function stageAt(stages,t){
+  let lo=0,hi=stages.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(t<stages[mid].end)hi=mid;else lo=mid+1;
+  }
+  return stages[Math.min(lo,stages.length-1)];
+}
+
+function posture(cat,actor,rain){
+  const t=actor.age*actor.tempo%actor.duration;
+  const stage=stageAt(actor.stages,t);
+  const u=clamp((t-stage.start)/(stage.end-stage.start),0,1), sec=(t-stage.start)/1000;
+  const arc=Math.sin(Math.PI*u), sway=Math.sin(TAU*(sec*.34+stage.variant));
+  const resting=['lie','loaf','sleep'].includes(stage.phase);
+  const slowBreath=Math.sin(TAU*(actor.age*.00039+stage.variant));
+  const swish=Math.sin(TAU*(sec*.53+stage.variant));
+  const stroke=((Math.sin(TAU*(sec*1.8+stage.variant))+1)/2)**2;
+  const pulse=((Math.sin(TAU*(sec*(.48+.18*rain)+stage.variant*1.2))+1)/2)**12;
+  let head=.007*sway, tail=(resting ? .009:.017)*swish, breath=(resting ? .010:.006)*slowBreath;
+  let ear=pulse*(resting ? .003:.012+rain*.008);
+  let bob=resting ? .26*slowBreath:.08*sway;
+  let bodyScaleX=1,bodyScaleY=1,pawLift=0,legTuck=0,jawOpen=0,tongue=0;
+  let lifeFrame=frameByPhase[stage.phase];
+  let action=stage.phase;
+  switch(stage.phase){
+    case 'stop':
+      action='still';
+      bodyScaleY=1-.04*arc;
+      break;
+    case 'look':
+      head=(.037+.004*rain)*sway*arc;
+      tail=.026*swish*arc;
+      ear=.018*pulse;
+      break;
+    case 'sniff':
+      head=-.032+.010*stroke;
+      bodyScaleY=.97+.014*stroke;
+      pawLift=.12*arc;
+      break;
+    case 'sit':
+      bodyScaleY=.98+.026*arc;
+      break;
+    case 'forepaw-lick':
+      head=.014+.024*stroke;
+      bodyScaleY=.98-.018*stroke;
+      pawLift=.25+.67*stroke*arc;
+      tongue=stroke>.66 ? .74*(stroke-.66)/.34:0;
+      break;
+    case 'face-wash':
+      head=.008+.052*stroke*arc;
+      tail=.014*swish;
+      pawLift=.22+.75*stroke*arc;
+      tongue=.13*stroke;
+      ear=.022*pulse;
+      break;
+    case 'groom':
+      head=-.02+.046*stroke;
+      bodyScaleY=.97+.028*stroke;
+      tongue=.30*stroke;
+      break;
+    case 'stretch':
+      bodyScaleX=1+.11*arc;
+      bodyScaleY=1-.13*arc;
+      head=-.02*arc;
+      pawLift=.36*arc;
+      break;
+    case 'yawn':
+      jawOpen=arc**3;
+      bodyScaleX=1+.025*jawOpen;
+      bodyScaleY=1+.026*jawOpen;
+      head=.028*jawOpen;
+      tongue=.44*jawOpen;
+      break;
+    case 'loaf':
+      bodyScaleX=1.03;
+      bodyScaleY=.99-.22*clamp(u*5,0,1)+.006*slowBreath;
+      legTuck=.89;
+      break;
+    case 'lie':
+      bodyScaleX=1.05;
+      bodyScaleY=.94-.05*arc;
+      legTuck=.48;
+      break;
+    case 'sleep':
+      bodyScaleY=.91+.018*slowBreath;
+      head=.004*sway;
+      legTuck=.72;
+      break;
+    case 'rise':
+      lifeFrame=u<.32?10:u<.67?9:8;
+      bodyScaleY=.91+.09*u;
+      legTuck=1-u;
+      head=.027*arc;
+      break;
+  }
+  return {...cat,life:true,lifePhase:stage.phase,lifeFrame,action,
+    head,tail,ear,bob,breath,bodyScaleX,bodyScaleY,pawLift,legTuck,jawOpen,tongue,
+  };
+}
+
+function eligible(cat){
+  return free.has(cat.action??'still') && (cat.sourceAction??'still')==='still' &&
+    !cat.walking && !(cat.pace>0) && !cat.traveling && !cat.perching &&
+    !cat.sheltering && !cat.concealed && !cat.dissolving && !cat.cosmeticExit &&
+    !cat.travelCompleted && !cat.perchCompleted && !cat.shelterCompleted &&
+    !cat.airborne && !cat.onWall && !cat.occlusion;
+}
+
+export function createSpatialLife(){
+  const actors=new Map();
+  let time=0;
+  return {
+    clear(){actors.clear();},
+    trackedCount(){return actors.size;},
+    sample(cats,nowMs,{reducedMotion=false,hidden=false,rain=0,blockedIds}={}){
+      if(Number.isFinite(nowMs))time=Math.max(time,nowMs);
+      if(reducedMotion||hidden){actors.clear();return cats;}
+      const wet=Number.isFinite(rain)?clamp(rain,0,1):0;
+      const present=new Set();
+      const result=cats.map(cat=>{
+        const id=idOf(cat);
+        if(!id)return cat;
+        present.add(id);
+        const allow=eligible(cat)&&!blockedIds?.has?.(id)&&!blockedIds?.has?.(cat.id);
+        let actor=actors.get(id);
+        if(!actor){
+          if(!allow)return cat;
+          actor={...plan(id),age:0,lastTime:time,freeSince:time,wasFree:false};
+          actors.set(id,actor);
+        }
+        if(allow){
+          if(actor.wasFree)actor.age+=time-actor.lastTime;
+          else actor.freeSince=time;
+        }
+        actor.lastTime=time;
+        actor.wasFree=allow;
+        if(!allow||time-actor.freeSince<actor.entryPause)return cat;
+        return posture(cat,actor,wet);
+      });
+      for(const id of actors.keys())if(!present.has(id))actors.delete(id);
+      return result;
+    },
+  };
+}

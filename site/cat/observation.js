@@ -4,8 +4,10 @@ import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=2';
-import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=1';
-import { createSpatialTravel } from './spatial-travel.mjs?v=1';
+import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=2';
+import { createSpatialTravel } from './spatial-travel.mjs?v=2';
+import { createSpatialShelter } from './spatial-shelter.mjs?v=1';
+import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
 import { layoutVisibleCats } from './cat-layout.js?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
@@ -14,6 +16,8 @@ const ctx = canvas.getContext('2d', { alpha: false });
 const clock = document.querySelector('#clock');
 const conditions = document.querySelector('#conditions');
 const catStatus = document.querySelector('#cat-status');
+const catVisibility = document.querySelector('#cat-visibility');
+const catOcclusionNote = document.querySelector('#cat-occlusion-note');
 const catHint = createCatHint(canvas, catStatus);
 const status = document.querySelector('#status');
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -83,6 +87,8 @@ const clouds = createCloudLayer();
 const catMotion = createCatMotion();
 const spatialMotion = createSpatialMotion({ getRoutes: stageOneRoutes });
 const spatialTravel = createSpatialTravel();
+const spatialShelter = createSpatialShelter();
+const cosmeticExits = createCosmeticExits();
 let lastVisualCats = [];
 
 function image(filename) {
@@ -465,7 +471,7 @@ function drawCat(cat, light) {
     paintCatFrame(id, frame, cat.facing, illumination);
     ctx.filter = filter;
   }
-  ctx.globalAlpha = alpha;
+  ctx.globalAlpha *= alpha;
   ctx.drawImage(lit || catFrame,-64*size,-height+2,128*size,height);
   if (cat.action === 'yawn') {
     ctx.fillStyle = 'rgba(66,28,32,.9)';
@@ -490,7 +496,7 @@ function drawVisibleCats(light) {
   const body = catMotion.sample(baseCats, positions.stateAt, elapsed * 1000);
   const visualTime = elapsed * 1000;
   const roaming = new Map(spatialMotion.sample(
-    baseCats.filter(cat => !spatialTravel.isActive(cat.id)), visualTime,
+    baseCats.filter(cat => !spatialTravel.isActive(cat.id) && !spatialShelter.isActive(cat.id)), visualTime,
   ).map(cat => [cat.id, cat]));
   const localCats = body.map(pose => {
     const path = roaming.get(pose.id);
@@ -500,11 +506,16 @@ function drawVisibleCats(light) {
       path.action === 'sleep' ? Math.sin(elapsed * .65 + path.sprite) * .4 : 0;
     return { ...pose, ...path, bob };
   });
-  const visualCats = spatialTravel.sample(localCats, visualTime, { reducedMotion: paused })
-    .sort((a, b) => a.y - b.y || a.sprite - b.sprite);
+  const traveled = spatialTravel.sample(localCats, visualTime, { reducedMotion: paused });
+  const blockedIds = new Set(traveled.filter(cat => cat.travelCompleted || cat.traveling).map(cat => cat.id));
+  const visualCats = spatialShelter.sample(traveled, visualTime, { reducedMotion: paused, blockedIds, rain });
   lastVisualCats = visualCats;
-  for (const cat of visualCats) {
+  writeVisibility(visibilityCounts(positions, visualCats));
+  const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]
+    .sort((a, b) => a.y - b.y || a.sprite - b.sprite);
+  for (const cat of drawn) {
     ctx.save();
+    if (cat.departure) ctx.globalAlpha = cat.departureAlpha;
     if (cat.layer === 'behindWall') ctx.clip(outsideDistantWall, 'evenodd');
     if (cat.layer === 'street' && cat.x > .80) ctx.clip(outsideGardenWall, 'evenodd');
     if (cat.action === 'crawl' || cat.occlusion === 'under-car') {
@@ -516,11 +527,35 @@ function drawVisibleCats(light) {
   }
 }
 
+let previousVisibilityKey;
+function writeVisibility(counts) {
+  const key = counts ? [counts.confirmed, counts.drawn, counts.hidden, counts.undrawn].join('/') : 'unavailable';
+  if (key === previousVisibilityKey) return;
+  previousVisibilityKey = key;
+  catOcclusionNote.hidden = !counts?.hidden;
+  catOcclusionNote.textContent = counts?.hidden ? `（うち${counts.hidden}匹は演出で一時的に物陰）` : '';
+  if (!counts) {
+    delete catVisibility.dataset.confirmed;
+    delete catVisibility.dataset.drawn;
+    delete catVisibility.dataset.hidden;
+    catVisibility.textContent = '最新の確定状態がないため、画面の内訳は表示していません。';
+    return;
+  }
+  catVisibility.dataset.confirmed = counts.confirmed;
+  catVisibility.dataset.drawn = counts.drawn;
+  catVisibility.dataset.hidden = counts.hidden;
+  catVisibility.textContent = `確定：${counts.confirmed}匹。画面に描画：${counts.drawn}匹。演出で遮蔽：${counts.hidden}匹。` +
+    (counts.undrawn ? `画像未準備：${counts.undrawn}匹。` : '');
+}
+
 function setCatStatus(snapshot) {
   visualLayout = layoutVisibleCats(snapshot.cats.filter(cat => cat.sprite < spriteCount));
   if (snapshot.status !== 'available') {
     spatialMotion.sample([], elapsed * 1000);
     spatialTravel.clear();
+    spatialShelter.clear();
+    cosmeticExits.clear();
+    writeVisibility(null);
     lastVisualCats = [];
   }
   catHint.sync(visualLayout.cats.length === snapshot.cats.length ? snapshot : null);
@@ -549,10 +584,14 @@ async function updatePositions() {
   try {
     const next = await positionRequest;
     try {
-      spatialTravel.advance(positions, next, lastVisualCats, elapsed * 1000, { reducedMotion: paused });
+      const visualTime = elapsed * 1000;
+      spatialTravel.advance(positions, next, lastVisualCats.filter(cat => !cat.sheltering),
+        visualTime, { reducedMotion: paused });
+      cosmeticExits.advance(positions, next, lastVisualCats, visualTime, paused);
     } catch {
       // Presentation must never invalidate an otherwise valid feed snapshot.
       spatialTravel.clear();
+      cosmeticExits.clear();
     }
     positions = next;
     setCatStatus(positions);
@@ -729,7 +768,7 @@ async function start() {
   ]);
   motion.addEventListener('change', event => {
     paused = event.matches;
-    if (paused) spatialTravel.clear();
+    if (paused) { spatialTravel.clear(); spatialShelter.clear(); cosmeticExits.clear(); }
     resume();
   });
   document.addEventListener('visibilitychange', () => {

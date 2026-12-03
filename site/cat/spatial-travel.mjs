@@ -1,6 +1,6 @@
 // Presentation-only travel between two separately confirmed observations.
 // No route is evidence of what happened between the two checkpoints.
-import { stageOneRoutes } from './spatial-motion.mjs';
+import { stageOneRoutes } from './spatial-motion.mjs?v=2';
 
 const WIDTH = 1672, HEIGHT = 941;
 const HOUR = 60 * 60 * 1000;

@@ -11,7 +11,7 @@ permalink: /cat/
   <title>ねこ気象</title>
   <link rel="stylesheet" href="./observation.css?v=4">
   <meta name="cat-position-feed" content="https://script.google.com/macros/s/AKfycbyhBP3Kjzx1Kki5mHnT3gNpKBrJArQ2nkj_5Ls6UI6-zYOFVYPVbEczA26nIUT3kRuZ/exec">
-  <script type="module" src="./observation.js?v=25"></script>
+  <script type="module" src="./observation.js?v=25.1"></script>
 </head>
 <body>
   <main>
@@ -27,7 +27,7 @@ permalink: /cat/
         </div>
         <figcaption>
           <span id="conditions">葛飾の天候を取得中</span>
-          <span id="cat-status" role="status">猫の位置情報を取得中</span>
+          <span id="cat-status" role="status">猫の位置情報を取得中</span><span id="cat-occlusion-note" hidden></span>
         </figcaption>
       </figure>
       <details class="sources">
@@ -35,6 +35,7 @@ permalink: /cat/
         <a href="https://open-meteo.com/">Open-Meteo</a>
         （<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>、表示用に加工）
         <p>猫がいる区域は保存済みの確定状態に基づきます。風景内の位置、区域内外を歩く経路、外見、仕草は観測用の演出で、実際の座標や行動履歴ではありません。</p>
+        <p id="cat-visibility">画面の内訳を確認中</p>
       </details>
     </section>
   </main>

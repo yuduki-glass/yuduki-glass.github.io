@@ -19,13 +19,13 @@ test('walks, pauses and rests on the surveyed loop; no acceleration jump or wayp
   for (const zone of ['ALLEY','LOT']) {
     const c = Object.freeze(cat('01', zone));
     const motion = createSpatialMotion();
-    const route = stageOneRoutes(c)[0];
+    const routes = stageOneRoutes(c);
     let previous, maxDistance = 0, walkSteps = 0;
     const states = new Set();
     for (let t = 0; t <= 80000; t += 20) {
       const p = sample(motion, c, t);
       assert.ok(p.spatial);
-      assert.ok(route.some((a,i) => along(p, a, route[(i+1)%route.length])), 'left surveyed route');
+      assert.ok(routes.some(route => route.some((a,i) => along(p, a, route[(i+1)%route.length]))), 'left surveyed route');
       assert.ok(p.gaitPhase >= 0 && p.gaitPhase < 1);
       assert.ok(p.pace >= 0 && p.pace <= 1);
       if (p.action !== 'walk') assert.equal(p.pace, 0);
@@ -113,7 +113,7 @@ test('anchor is used at start and re-entry; invalid providers remain safe', () =
 test('each segment, including loop closure, stays in the existing placement envelope with footing clearance', () => {
   for (const zone of ['ALLEY','LOT']) {
     const c = cat('01',zone);
-    for (const route of stageOneRoutes(c)) {
+    for (const route of stageOneRoutes(c).slice(0, 2)) {
       for (const [i,a] of route.entries()) {
         const b = route[(i+1)%route.length];
         for (let step = 0; step <= 20; step++) {
@@ -122,6 +122,24 @@ test('each segment, including loop closure, stays in the existing placement enve
             assert.ok(placementAllowed(c,x+dx,y+dy), `${zone} segment ${i} leaves ground envelope`);
           }
         }
+      }
+    }
+  }
+});
+
+test('alternatives reach the surveyed far lane or car-side apron, not unknown rear paths', () => {
+  const road = [[1175,562],[1230,565],[1290,681],[1324,753],[1411,838],[1570,941],[310,941],[511,798],[666,684],[863,614],[1016,581]];
+  const inside = (x,y,poly) => poly.reduce((v,[a,b],i) => {
+    const [c,d]=poly[(i+poly.length-1)%poly.length];
+    return (b>y)!==(d>y) && x<(c-a)*(y-b)/(d-b)+a ? !v : v;
+  },false);
+  for (const zone of ['ALLEY','LOT']) {
+    const c=cat('01',zone), route=stageOneRoutes(c).at(-1);
+    for (const [i,a] of route.entries()) {
+      const b=route[(i+1)%route.length];
+      for(let k=0;k<=24;k++){
+        const x=a.x+(b.x-a.x)*k/24,y=a.y+(b.y-a.y)*k/24;
+        assert.ok(zone==='ALLEY'?inside(x*1672,y*941,road):placementAllowed(c,x,y));
       }
     }
   }

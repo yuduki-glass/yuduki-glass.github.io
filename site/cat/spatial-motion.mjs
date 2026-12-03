@@ -15,15 +15,23 @@ const polygonRoute = (vertices) => {
 // Ground-level feet paths surveyed against the background layers. The parent
 // layout only calls these legal for one cat on the canonical anchor per zone.
 // Reverse loops travel the same ground, not a second unsurveyed shortcut.
+const outAndBack = vertices => {
+  const forward = vertices.map(point);
+  return Object.freeze([...forward, ...forward.slice(1, -1).reverse()]);
+};
 const PATHS = Object.freeze({
-  ALLEY: polygonRoute([
+  ALLEY: Object.freeze([...polygonRoute([
     [.570, .760], [.620, .748], [.670, .729], [.707, .709], [.718, .729],
     [.686, .761], [.635, .792], [.581, .797],
-  ]),
-  LOT: polygonRoute([
+  ]), outAndBack([
+    [.570,.760],[.628,.726],[.674,.692],[.699,.667],[.715,.645],[.722,.633],
+  ])]),
+  LOT: Object.freeze([...polygonRoute([
     [.450, .665], [.465, .676], [.485, .682], [.484, .695],
     [.474, .701], [.457, .689], [.450, .676],
-  ]),
+  ]), outAndBack([
+    [.450,.665],[.460,.677],[.474,.684],[.480,.676],[.474,.672],
+  ])]),
 });
 
 const groundedActions = new Set(['still', undefined, null]);

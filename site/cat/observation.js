@@ -366,6 +366,50 @@ catFrame.width = 128;
 catFrame.height = 100;
 const catPaint = catFrame.getContext('2d');
 
+// The dense v3 view shades each distinct pose at a given light state once,
+// rather than running the filters on the large scene canvas every frame.
+const shadedFrames = new Map();
+const lightFilter = light => `saturate(${light.saturation}) contrast(${light.contrast}) brightness(${light.exposure})`;
+function paintCatFrame(id, frame, facing, illumination) {
+  catPaint.clearRect(0,0,128,100);
+  catPaint.drawImage(sprites,frame*128,id*100,128,100,0,0,128,100);
+  catPaint.save();
+  catPaint.globalCompositeOperation = 'source-atop';
+  const direction = illumination.directional*facing;
+  const shading = catPaint.createLinearGradient(direction < 0 ? 128 : 0,100,direction < 0 ? 0 : 128,0);
+  shading.addColorStop(0, `rgba(35,55,90,${illumination.cool + Math.abs(direction)*.55})`);
+  shading.addColorStop(1, `rgba(207,141,84,${illumination.warm})`);
+  catPaint.fillStyle = shading;
+  catPaint.fillRect(0,0,128,100);
+  const skyReflection = catPaint.createLinearGradient(0,0,0,100);
+  skyReflection.addColorStop(0, `rgba(113,132,163,${illumination.skyFill*.54})`);
+  skyReflection.addColorStop(1,'rgba(113,132,163,0)');
+  catPaint.fillStyle = skyReflection;
+  catPaint.fillRect(0,0,128,100);
+  catPaint.restore();
+}
+function bufferedCatFrame(id, frame, facing, illumination, filter) {
+  const key = [id, frame, facing, illumination.directional, illumination.cool,
+    illumination.warm, illumination.skyFill, filter].join('|');
+  if (shadedFrames.has(key)) {
+    const asset = shadedFrames.get(key);
+    shadedFrames.delete(key);
+    shadedFrames.set(key, asset);
+    return asset;
+  }
+  const asset = document.createElement('canvas');
+  asset.width = 128;
+  asset.height = 100;
+  const draw = asset.getContext('2d');
+  if (!draw || !('filter' in draw)) return null;
+  paintCatFrame(id, frame, facing, illumination);
+  draw.filter = filter;
+  draw.drawImage(catFrame, 0, 0);
+  shadedFrames.set(key, asset);
+  if (shadedFrames.size > 64) shadedFrames.delete(shadedFrames.keys().next().value);
+  return asset;
+}
+
 const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8 };
 function drawCat(cat, light) {
   const id = cat.sprite;
@@ -404,25 +448,15 @@ function drawCat(cat, light) {
   if (cat.action === 'stretch') ctx.scale(1.07,.96);
   if (cat.action === 'yawn') ctx.scale(1.025,.97);
   ctx.imageSmoothingEnabled = false;
-  catPaint.clearRect(0,0,128,100);
-  catPaint.drawImage(sprites,frame*128,id*100,128,100,0,0,128,100);
-  catPaint.save();
-  catPaint.globalCompositeOperation = 'source-atop';
-  const direction = illumination.directional*cat.facing;
-  const shading = catPaint.createLinearGradient(direction < 0 ? 128 : 0,100,direction < 0 ? 0 : 128,0);
-  shading.addColorStop(0, `rgba(35,55,90,${illumination.cool + Math.abs(direction)*.55})`);
-  shading.addColorStop(1, `rgba(207,141,84,${illumination.warm})`);
-  catPaint.fillStyle = shading;
-  catPaint.fillRect(0,0,128,100);
-  const skyReflection = catPaint.createLinearGradient(0,0,0,100);
-  skyReflection.addColorStop(0, `rgba(113,132,163,${illumination.skyFill*.54})`);
-  skyReflection.addColorStop(1,'rgba(113,132,163,0)');
-  catPaint.fillStyle = skyReflection;
-  catPaint.fillRect(0,0,128,100);
-  catPaint.restore();
-  ctx.filter = `saturate(${illumination.saturation}) contrast(${illumination.contrast}) brightness(${illumination.exposure})`;
+  const filter = lightFilter(illumination);
+  const dense = visualLayout.cats.length > 3;
+  const lit = dense ? bufferedCatFrame(id, frame, cat.facing, illumination, filter) : null;
+  if (!lit) {
+    paintCatFrame(id, frame, cat.facing, illumination);
+    ctx.filter = filter;
+  }
   ctx.globalAlpha = alpha;
-  ctx.drawImage(catFrame,-64*size,-height+2,128*size,height);
+  ctx.drawImage(lit || catFrame,-64*size,-height+2,128*size,height);
   if (cat.action === 'yawn') {
     ctx.fillStyle = 'rgba(66,28,32,.9)';
     ctx.beginPath();

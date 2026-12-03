@@ -3,7 +3,7 @@ import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=3';
 import { createCatMotion } from './cat-motion.js?v=1';
-import { fetchConditions, forecastLead, formatWeather, japanClock, weatherLabel } from './conditions.js?v=13';
+import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
 const canvas = document.querySelector('#scene');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -65,6 +65,7 @@ let lastRain = -1;
 let report;
 let lastWeatherAttempt = 0;
 let weatherRequest;
+const readWeather = createWeatherReader();
 let nowInJapan;
 let rain = 0;
 let paused = motion.matches;
@@ -530,7 +531,7 @@ function updateClock() {
   const previousDate = nowInJapan?.date;
   nowInJapan = japanClock(new Date(report?.forecastAt ?? Date.now()+forecastLead));
   if (nowInJapan.date !== previousDate) refreshSeason();
-  clock.textContent = nowInJapan.display + ' 気象予報';
+  clock.textContent = nowInJapan.display + ' 葛飾の4時間後の予報';
   clock.dateTime = nowInJapan.date + 'T' + nowInJapan.label + ':00+09:00';
   if (paused) render();
 }
@@ -538,15 +539,15 @@ function updateClock() {
 async function updateWeather() {
   if (weatherRequest || document.hidden || Date.now() - lastWeatherAttempt < 60000) return;
   lastWeatherAttempt = Date.now();
-  weatherRequest = fetchConditions();
+  weatherRequest = readWeather();
   try {
-    report = await weatherRequest;
-    gradeMinute = -1;
+    const result = await weatherRequest;
+    report = result.report;
     updateClock();
-    conditions.textContent = formatWeather(report);
-  } catch {
-    report = undefined;
-    conditions.textContent = '葛飾の4時間後の予報を取得できません';
+    conditions.textContent = formatForecastStatus(result);
+    conditions.dataset.forecastState = result.status;
+    if (result.failure) conditions.dataset.forecastFailure = result.failure;
+    else delete conditions.dataset.forecastFailure;
   } finally {
     weatherRequest = undefined;
     gradeMinute = -1;
@@ -620,7 +621,7 @@ async function start() {
   updatePositions();
   setInterval(updatePositions, pollInterval);
   setInterval(updateClock, 1000);
-  setInterval(updateWeather, 5 * 60000);
+  setInterval(updateWeather, weatherRefreshInterval);
 }
 
 start().catch(error => {

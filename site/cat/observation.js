@@ -4,6 +4,7 @@ import { createCloudLayer, seasonFor } from './seasons.js?v=8';
 import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=2';
+import { createSpatialMotion, stageOneRoutes } from './spatial-motion.mjs?v=1';
 import { layoutVisibleCats } from './cat-layout.js?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
@@ -79,6 +80,7 @@ let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
 const catMotion = createCatMotion();
+const spatialMotion = createSpatialMotion({ getRoutes: stageOneRoutes });
 
 function image(filename) {
   const asset = new Image();
@@ -420,7 +422,8 @@ function drawCat(cat, light) {
   const walk = cat.action === 'walk';
   const crawl = cat.action === 'crawl';
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
-  const frame = walk ? Math.floor(elapsed*8.6) % 8 : grooming ? poses.groom :
+  const walkFrame = cat.spatial ? Math.min(7, Math.floor((cat.gaitPhase || 0) * 8)) : Math.floor(elapsed*8.6) % 8;
+  const frame = walk ? walkFrame : grooming ? poses.groom :
     cat.action === 'groom' ? poses.sit : cat.action === 'lick' ? poses.lick :
     cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sit : poses[cat.action];
   const bob = cat.bob || 0;
@@ -474,7 +477,19 @@ function drawVisibleCats(light) {
     }
     return;
   }
-  const visualCats = catMotion.sample(visualLayout.cats, positions.stateAt, elapsed * 1000);
+  // Both layers are cosmetic and share the existing visual clock/rAF. The
+  // fixed layout remains authoritative for the hint and for crowded zones.
+  const baseCats = visualLayout.cats;
+  const body = catMotion.sample(baseCats, positions.stateAt, elapsed * 1000);
+  const roaming = spatialMotion.sample(baseCats, elapsed * 1000);
+  const visualCats = body.map((pose, index) => {
+    const path = roaming[index];
+    if (!path.spatial) return pose;
+    const bob = path.action === 'walk' ?
+      Math.abs(Math.sin(path.gaitPhase * TAU)) * .95 * (path.pace ?? 1) :
+      path.action === 'sleep' ? Math.sin(elapsed * .65 + path.sprite) * .4 : 0;
+    return { ...pose, ...path, bob };
+  }).sort((a, b) => a.y - b.y || a.sprite - b.sprite);
   for (const cat of visualCats) {
     ctx.save();
     if (cat.layer === 'behindWall') ctx.clip(outsideDistantWall, 'evenodd');
@@ -490,6 +505,7 @@ function drawVisibleCats(light) {
 
 function setCatStatus(snapshot) {
   visualLayout = layoutVisibleCats(snapshot.cats.filter(cat => cat.sprite < spriteCount));
+  if (snapshot.status !== 'available') spatialMotion.sample([], elapsed * 1000);
   catHint.sync(visualLayout.cats.length === snapshot.cats.length ? snapshot : null);
   if (snapshot.status === 'error') {
     catStatus.textContent = '位置フィードの通信または形式エラー';

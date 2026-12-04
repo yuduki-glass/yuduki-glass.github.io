@@ -12,6 +12,7 @@ import { createCrowdMotion } from './spatial-crowd.mjs?v=2';
 import { createSpatialLife } from './spatial-life.mjs?v=2';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
 import { layoutVisibleCats } from './cat-layout.js?v=3';
+import { createBodyFacing } from './body-facing.mjs?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
 const canvas = document.querySelector('#scene');
@@ -90,6 +91,9 @@ let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
 const catMotion = createCatMotion({ quiet:true });
+const bodyFacing = createBodyFacing();
+const directionGroups = Object.freeze(['front','front-right','back-right','back','back-left','front-left','left','right']);
+let directionalAtlas, directionalRequest, lastDirectionalAttempt = -Infinity;
 const spatialMotion = createSpatialMotion({ getRoutes: neighborhoodRoutes, quiet:true, neighborhood:true });
 const spatialTravel = createSpatialTravel({ getLocalRoutes:neighborhoodRoutes });
 const spatialShelter = createSpatialShelter({ quiet:true });
@@ -114,6 +118,20 @@ async function loadCatAtlas(path, rows) {
   } catch {
     return null;
   }
+}
+
+function ensureDirectionalAtlas(snapshot) {
+  if (directionalAtlas || directionalRequest || !snapshot.cats.length ||
+      Date.now() - lastDirectionalAttempt < pollInterval) return;
+  lastDirectionalAttempt = Date.now();
+  directionalRequest = image('./art/cats-directions.webp?v=1').then(atlas => {
+    if (atlas.naturalWidth !== 15 * 128 || atlas.naturalHeight !== 100 * 10 * directionGroups.length) return;
+    directionalAtlas = atlas;
+    shadedFrames.clear();
+    if (paused) render();
+  }).catch(() => {
+    // A failed optional atlas never changes the positions or prevents the legacy sprites drawing.
+  }).finally(() => { directionalRequest = undefined; });
 }
 
 function ensureExpandedAtlas(snapshot) {
@@ -389,9 +407,11 @@ const catPaint = catFrame.getContext('2d');
 // rather than running the filters on the large scene canvas every frame.
 const shadedFrames = new Map();
 const lightFilter = light => `saturate(${light.saturation}) contrast(${light.contrast}) brightness(${light.exposure})`;
-function paintCatFrame(id, frame, facing, illumination) {
+function paintCatFrame(id, frame, facing, illumination, angleRow) {
   catPaint.clearRect(0,0,128,100);
-  catPaint.drawImage(sprites,frame*128,id*100,128,100,0,0,128,100);
+  const atlas = angleRow < 0 ? sprites : directionalAtlas;
+  const row = angleRow < 0 ? id : angleRow*10 + id;
+  catPaint.drawImage(atlas,frame*128,row*100,128,100,0,0,128,100);
   catPaint.save();
   catPaint.globalCompositeOperation = 'source-atop';
   const direction = illumination.directional*facing;
@@ -407,8 +427,8 @@ function paintCatFrame(id, frame, facing, illumination) {
   catPaint.fillRect(0,0,128,100);
   catPaint.restore();
 }
-function bufferedCatFrame(id, frame, facing, illumination, filter) {
-  const key = [id, frame, facing, illumination.directional, illumination.cool,
+function bufferedCatFrame(id, frame, facing, illumination, filter, angleRow) {
+  const key = [id, frame, facing, angleRow, illumination.directional, illumination.cool,
     illumination.warm, illumination.skyFill, filter].join('|');
   if (shadedFrames.has(key)) {
     const asset = shadedFrames.get(key);
@@ -421,7 +441,7 @@ function bufferedCatFrame(id, frame, facing, illumination, filter) {
   asset.height = 100;
   const draw = asset.getContext('2d');
   if (!draw || !('filter' in draw)) return null;
-  paintCatFrame(id, frame, facing, illumination);
+  paintCatFrame(id, frame, facing, illumination, angleRow);
   draw.filter = filter;
   draw.drawImage(catFrame, 0, 0);
   shadedFrames.set(key, asset);
@@ -445,7 +465,10 @@ function drawCat(cat, light) {
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
   const walkFrame = (cat.spatial || cat.traveling) ? Math.min(7, Math.floor((cat.gaitPhase || 0) * 8)) : Math.floor(elapsed*8.6) % 8;
   const lifeFrame = Number.isInteger(cat.lifeFrame) && cat.lifeFrame >= 8 && cat.lifeFrame <= 12 ? cat.lifeFrame : null;
-  const frame = walk ? walkFrame : lifeFrame ?? (grooming ? poses.groom :
+  const angleRow = directionalAtlas ? directionGroups.indexOf(cat.bodyDirection) : -1;
+  const artFacing = angleRow < 0 ? cat.facing : 1;
+  const glanceFrame = angleRow >= 0 && !walk && cat.glance ? (cat.glance < 0 ? 13 : 14) : null;
+  const frame = walk ? walkFrame : glanceFrame ?? lifeFrame ?? (grooming ? poses.groom :
     cat.action === 'groom' ? poses.sit : cat.action === 'lick' ? poses.lick :
     cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sniff : (poses[cat.action] ?? poses.still));
   const bob = cat.bob || 0;
@@ -473,11 +496,12 @@ function drawCat(cat, light) {
 
   ctx.save();
   ctx.translate(Math.round(x),Math.round(y+bob));
-  ctx.scale(cat.facing,1);
+  ctx.scale(artFacing,1);
   if (cat.action === 'jump' || cat.action === 'leap') ctx.scale(1.035, .98);
   if (cat.action === 'crouch' || cat.action === 'land') ctx.scale(1.03, .93);
   const paw = cat.life ? clamp(cat.pawLift ?? 0, 0, 1) : 0;
-  ctx.transform(1,(cat.head || 0)+paw*.012,cat.tail || 0,1+(cat.breath || 0)+(cat.ear || 0),0,0);
+  // New glance art changes the head, not the posture or position of the body.
+  ctx.transform(1,angleRow < 0 ? (cat.head || 0)+paw*.012 : paw*.009,angleRow < 0 ? cat.tail || 0 : 0,1+(cat.breath || 0)+(angleRow < 0 ? cat.ear || 0 : 0),0,0);
   if (cat.life) {
     if (cat.bodyRoll) ctx.rotate(clamp(cat.bodyRoll,-.09,.09));
     ctx.scale(clamp(cat.bodyScaleX ?? 1, .91, 1.10),
@@ -488,9 +512,9 @@ function drawCat(cat, light) {
   ctx.imageSmoothingEnabled = false;
   const filter = lightFilter(illumination);
   const dense = visualLayout.cats.length > 3;
-  const lit = dense ? bufferedCatFrame(id, frame, cat.facing, illumination, filter) : null;
+  const lit = dense ? bufferedCatFrame(id, frame, artFacing, illumination, filter, angleRow) : null;
   if (!lit) {
-    paintCatFrame(id, frame, cat.facing, illumination);
+    paintCatFrame(id, frame, artFacing, illumination, angleRow);
     ctx.filter = filter;
   }
   ctx.globalAlpha *= alpha;
@@ -498,11 +522,15 @@ function drawCat(cat, light) {
   const yawning = cat.action === 'yawn' || cat.lifePhase === 'wake-yawn';
   const mouth = yawning ? clamp(cat.jawOpen ?? 1) :
     cat.life && cat.lifeFrame === 12 ? clamp(cat.tongue ?? 0) : 0;
-  if (mouth > .12) {
+  const muzzle = angleRow < 0 ? null : ({
+    front:[64,42], 'front-right':[93,40], 'front-left':[35,40], left:[24,34], right:[104,34],
+  })[cat.bodyDirection];
+  if (mouth > .12 && (angleRow < 0 || (yawning && muzzle))) {
     ctx.fillStyle = yawning ? `rgba(66,28,32,${.83*mouth})` : `rgba(157,89,86,${.72*mouth})`;
     ctx.beginPath();
-    ctx.ellipse((yawning ? 49 : 37)*size,
-      (yawning ? -74 : -42)*size+2,1.8*size,(.8 + 2*mouth)*size,0,0,TAU);
+    const mx=muzzle ? (muzzle[0]-64)*size : (yawning ? 49 : 37)*size;
+    const my=muzzle ? (muzzle[1]/100-1)*height+2 : (yawning ? -74 : -42)*size+2;
+    ctx.ellipse(mx,my,1.8*size,(.8 + 2*mouth)*size,0,0,TAU);
     ctx.fill();
   }
   ctx.restore();
@@ -553,7 +581,8 @@ function drawVisibleCats(light) {
   for (const cat of perched) if (cat.perching || cat.perchCompleted) blockedIds.add(cat.id);
   const uncrowded = spatialCrowd.sample(perched, visualTime, { baseCats, reducedMotion: paused, blockedIds });
   for (const cat of uncrowded) if (cat.crowdMoving || cat.crowdCompleted) blockedIds.add(cat.id);
-  const visualCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, night, blockedIds });
+  const posedCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, night, blockedIds });
+  const visualCats = bodyFacing.sample(posedCats, visualTime, { reducedMotion: paused });
   lastVisualCats = visualCats;
   writeVisibility(visibilityCounts(positions, visualCats));
   const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]
@@ -602,6 +631,7 @@ function setCatStatus(snapshot) {
     spatialPerch.clear();
     spatialCrowd.clear();
     spatialLife.clear();
+    bodyFacing.clear();
     cosmeticExits.clear();
     writeVisibility(null);
     lastVisualCats = [];
@@ -644,6 +674,7 @@ async function updatePositions() {
     positions = next;
     setCatStatus(positions);
     ensureExpandedAtlas(positions);
+    ensureDirectionalAtlas(positions);
   } catch {
     positions = { status: 'error', expiresAt: 0, stateAt: null, cats: [] };
     setCatStatus(positions);

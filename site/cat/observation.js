@@ -1,3 +1,6 @@
+import rigManifest from './rig-manifest.mjs?v=31-tone-r6';
+import {createCatRigRuntime,loadRigBitmap} from './cat-rig-runtime.mjs?v=31-bitmap';
+import {createRigPose,wallPadPixels} from './rig-pose.mjs?v=31-candidate';
 import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=3';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=8';
@@ -7,7 +10,7 @@ import { createCatMotion } from './cat-motion.js?v=28';
 import { createSpatialMotion, neighborhoodRoutes } from './spatial-motion.mjs?v=5';
 import { createSpatialTravel } from './spatial-travel.mjs?v=4';
 import { createSpatialShelter } from './spatial-shelter.mjs?v=3';
-import { createSpatialPerch } from './spatial-perch.mjs?v=4';
+import { createSpatialPerch } from './spatial-perch.mjs?v=4-rig-test';
 import { createCrowdMotion } from './spatial-crowd.mjs?v=2';
 import { createSpatialLife } from './spatial-life.mjs?v=2';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
@@ -121,7 +124,8 @@ async function loadCatAtlas(path, rows) {
 }
 
 function ensureDirectionalAtlas(snapshot) {
-  if (directionalAtlas || directionalRequest || !snapshot.cats.length ||
+  if ((rigOn&&snapshot.cats.length&&snapshot.cats.every(cat=>Object.hasOwn(rigManifest.cats,cat.id))) ||
+      directionalAtlas || directionalRequest || !snapshot.cats.length ||
       Date.now() - lastDirectionalAttempt < pollInterval) return;
   lastDirectionalAttempt = Date.now();
   directionalRequest = image('./art/cats-directions.webp?v=1').then(atlas => {
@@ -449,14 +453,71 @@ function bufferedCatFrame(id, frame, facing, illumination, filter, angleRow) {
   return asset;
 }
 
+
+const rigOn=!new URL(location.href).searchParams.has('legacy');
+const hasRig=id=>rigOn&&Object.hasOwn(rigManifest.cats,id);
+
+const rigAssets=createCatRigRuntime(rigManifest,{baseURL:new URL('./art/rig/',import.meta.url),maxEntries:30,
+  maxPending:2,loadImage:loadRigBitmap,keepIdentity:true,maxDecodedBytes:36*1024*1024,maxPendingBytes:27*1024*1024,onReady:()=>{if(paused&&background)render();}});
+const rigPose=createRigPose({frameCount:rigAssets.frameCount,bridgeRest:true});
+// One bounded small lighting buffer per supported ID, not per atlas or pose.
+const rigPaintBank = new Map();
+const quantizeTint = value => Math.round(value*128)/128;
+function paintRig(id,sprite,light,day){
+  // The neutral 3D sprite already contains form shading. Use the legacy
+  // scene's light comparatively: a clear day in open ground is near 1,
+  // shade/rain still attenuate it, and night is not daylight-normalized.
+  let bank=rigPaintBank.get(id);
+  if(!bank){
+    const canvas=document.createElement('canvas');
+    canvas.width=rigManifest.cell[0];canvas.height=rigManifest.cell[1];
+    const graded=document.createElement('canvas');
+    graded.width=canvas.width;graded.height=canvas.height;
+    bank={canvas,graded,paint:canvas.getContext('2d'),grade:graded.getContext('2d'),url:'',key:''};
+    rigPaintBank.set(id,bank);
+  }
+  const {canvas:buffer,paint:rigPaint}=bank;
+  const w=buffer.width,h=buffer.height;
+  const d=quantizeTint(light.directional),cool=quantizeTint(light.cool),
+    warm=quantizeTint(light.warm),fill=quantizeTint(light.skyFill);
+  const relativeExposure=light.exposure/mix(1.12,.83,day);
+  const brightness=quantizeTint(relativeExposure),
+    saturation=quantizeTint(light.saturation+day*.08),
+    contrast=quantizeTint(light.contrast);
+  const key=[sprite.sx,sprite.sy,d,cool,warm,fill,brightness,saturation,contrast].join('/');
+  if(bank.url===sprite.url&&bank.key===key)return bank.graded;
+  rigPaint.clearRect(0,0,w,h);
+  rigPaint.drawImage(sprite.image,sprite.sx,sprite.sy,sprite.sw,sprite.sh,0,0,w,h);
+  rigPaint.globalCompositeOperation='source-atop';
+  const tint=rigPaint.createLinearGradient(d<0?w:0,h,d<0?0:w,0);
+  tint.addColorStop(0,`rgba(35,55,90,${cool+Math.abs(d)*.55})`);
+  tint.addColorStop(1,`rgba(207,141,84,${warm})`);
+  rigPaint.fillStyle=tint;rigPaint.fillRect(0,0,w,h);
+  const sky=rigPaint.createLinearGradient(0,0,0,h);
+  sky.addColorStop(0,`rgba(113,132,163,${fill*.54})`);
+  sky.addColorStop(1,'rgba(113,132,163,0)');
+  rigPaint.fillStyle=sky;rigPaint.fillRect(0,0,w,h);
+  rigPaint.globalCompositeOperation='source-over';
+  // Apply the same optical filter to one small transparent surface, once.
+  // Applying a Canvas filter to every composite on the 1280px scene can leave
+  // a series of full-scene intermediates alive in low-memory browser backends.
+  bank.grade.clearRect(0,0,w,h);
+  bank.grade.filter=lightFilter({exposure:brightness,saturation,contrast});
+  bank.grade.drawImage(buffer,0,0);
+  bank.grade.filter='none';
+  bank.url=sprite.url;bank.key=key;
+  return bank.graded;
+}
+
 const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8, crouch: 11, jump: 4, leap: 4, land: 11 };
 function drawCat(cat, light) {
   const id = cat.sprite;
   const x = cat.x * W;
   const groundY = cat.y * H;
   const lift = cat.perching ? clamp(cat.liftPx || 0, 0, 180) : 0;
-  const y = groundY - lift;
-  const shadowY = cat.perching ? groundY - clamp(cat.shadowLiftPx || 0, 0, lift) : groundY;
+  const pad = hasRig(cat.id)?wallPadPixels(cat):0;
+  const y = groundY - lift - pad;
+  const shadowY = cat.perching ? groundY - clamp(cat.shadowLiftPx || 0, 0, lift)-(cat.onWall?pad:0) : groundY;
   const depth = cat.perching ? clamp(((cat.depthY ?? cat.y) - .59) / .29) :
     cat.layer === 'wall' ? .79 : clamp((cat.y - .59) / .29);
   const size = mix(.52, 1.07, depth) * (id === 2 ? 1.15 : 1) * catDisplayScale;
@@ -494,6 +555,30 @@ function drawCat(cat, light) {
   ctx.fill();
   ctx.restore();
 
+  const request=hasRig(cat.id)?rigPose.sample(cat,x,y,elapsed*1000,size):null;
+  const sprite=request?rigAssets.getFrame(request):null;
+  // Start only the immediate constrained next pose. All other banks remain
+  // demand-loaded, and holding a pose never changes the cat's location.
+  if(request){
+    const upcoming=cat.shelterPhase==='settle'?'crawl':
+      cat.perchPhase?.startsWith('crouch')?'jump':
+      cat.airborne?'land':null;
+    if(upcoming)void rigAssets.prefetch({id:cat.id,action:upcoming,direction:request.direction});
+  }
+  if(sprite){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.imageSmoothingEnabled=true;
+    ctx.imageSmoothingQuality='high';
+    const rigFrame=paintRig(cat.id,sprite,illumination,light.day);
+    ctx.globalAlpha *= alpha;
+    ctx.filter='none';
+    // Fixed orthographic ground marker; jump height is supplied only by the existing scene.
+    const fit=.81/.65;
+    ctx.drawImage(rigFrame,-64*size*fit,-(['lie','sleep','crawl','settle'].includes(sprite.action)?94:['sit','groom','yawn'].includes(sprite.action)?103:115)/150*100*size*fit,128*size*fit,100*size*fit);
+    ctx.restore();
+    return;
+  }
   ctx.save();
   ctx.translate(Math.round(x),Math.round(y+bob));
   ctx.scale(artFacing,1);

@@ -235,7 +235,7 @@ function posture(cat,actor,rain,forced){
       head=.019*arc;
       break;
   }
-  return {...cat,life:true,lifePhase:stage.phase,lifeFrame,action,
+  return {...cat,life:true,lifePhase:stage.phase,lifeProgress:u,lifeFrame,action,
     head,tail,ear,bob,breath,bodyScaleX,bodyScaleY,bodyRoll,pawLift,legTuck,jawOpen,tongue,resting,
   };
 }

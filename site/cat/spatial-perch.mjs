@@ -114,7 +114,7 @@ function evaluate(actor,ageMs,cat) {
   const bob=part.prior?part.prior.bob??0:
     part.action==='walk'?Math.abs(Math.sin(gaitPhase*TAU))*pace:0;
   return {...cat,x,y,liftPx,action:part.action,facing:part.facing,bob,gaitPhase,pace,
-    spatial:true,perching:true,perchPhase:part.phase,airborne,onWall,supported:onWall,
+    spatial:true,perching:true,perchPhase:part.phase,perchProgress:t,airborne,onWall,supported:onWall,
     shadowLiftPx:onWall?liftPx:0,
     shadowScale:onWall ? .62 : airborne ? clamp(1-liftPx/118,.23,1):1,
     occlusion:airborne||onWall?'wall-perch':'wall-approach',

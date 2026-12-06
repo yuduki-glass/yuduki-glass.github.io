@@ -1,0 +1,97 @@
+/* Presentation only: never resize the backing canvas or move it in the DOM. */
+.observation-open, .observation-close {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 11px;
+  border: 1px solid #f2e4d466;
+  border-radius: 7px;
+  background: #191918eb;
+  color: #fff1df;
+  font: 600 .81rem/1.25 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.observation-open {
+  position: absolute;
+  z-index: 1;
+  right: 9px;
+  bottom: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.observation-open[hidden], .observation-controls[hidden],
+.observation-help p[hidden] { display: none !important; }
+
+html.observation-active, html.observation-active body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.observation-active .heading, .observation-active figcaption, .observation-active .sources {
+  visibility: hidden;
+}
+.view[data-observe] {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  margin: 0;
+  border: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  background: #090909;
+  display: grid;
+  grid-template: 1fr / 1fr;
+  place-items: center;
+  container-type: size;
+  outline: 0;
+}
+.view[data-observe="native"] { height: 100%; }
+.view[data-observe] canvas#scene {
+  width: min(100%, calc(100vh * 16 / 9));
+  width: min(100%, calc(100dvh * 16 / 9));
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: auto;
+  grid-area: 1 / 1;
+  aspect-ratio: 16 / 9;
+}
+.view[data-observe] :is(#status, .observation-open, .cat-hint-layer) { display: none; }
+.observation-controls {
+  position: absolute;
+  z-index: 2;
+  right: 11px;
+  right: max(11px, env(safe-area-inset-right));
+  bottom: 11px;
+  bottom: max(11px, env(safe-area-inset-bottom));
+  left: 11px;
+  left: max(11px, env(safe-area-inset-left));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: end;
+  gap: 8px;
+  pointer-events: none;
+}
+.observation-close { pointer-events: auto; flex: 0 0 auto; }
+.observation-help {
+  max-width: min(100%, 29em);
+  font-size: .8rem;
+  line-height: 1.45;
+  color: #fff1df;
+}
+.observation-help p:not([hidden]) {
+  margin: 3px 0 0;
+  width: fit-content;
+  margin-inline-start: auto;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #191918eb;
+}
+.observation-help .observation-turn:not([hidden]) { display: none; }
+@media (orientation: portrait) {
+  [data-observation-handheld] .observation-help .observation-turn:not([hidden]) { display: block; }
+}

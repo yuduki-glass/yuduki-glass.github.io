@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-
-async function moduleFrom(path) {
-  const source = await readFile(new URL(path, import.meta.url));
-  return import('data:text/javascript;base64,' + source.toString('base64'));
-}
-const { layoutVisibleCats, placementAllowed } = await moduleFrom('../site/cat/cat-layout.js');
-const { createCatMotion } = await moduleFrom('../site/cat/cat-motion.js');
+import { layoutVisibleCats, placementAllowed } from '../site/cat/cat-layout.js';
+import { createCatMotion } from '../site/cat/cat-motion.js';
 
 const fixture = (sprite, zone) => ({ sprite, zone, layer: 'street', action: 'walk',
   x: zone === 'LOT' ? .45 : .57, y: zone === 'LOT' ? .665 : .76 });

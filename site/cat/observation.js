@@ -1,6 +1,8 @@
+import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
+import { rigGroundAnchorY } from './metric-rig.mjs?v=33-metric';
 import rigManifest from './rig-manifest.mjs?v=31-tone-r6';
 import {createCatRigRuntime,loadRigBitmap} from './cat-rig-runtime.mjs?v=31-bitmap';
-import {createRigPose,wallPadPixels} from './rig-pose.mjs?v=31-candidate';
+import {createRigPose} from './rig-pose.mjs?v=31-candidate';
 import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=32';
 import { createCloudSheet, makeDiffusePlate, skyPalette } from './weather-visual.js?v=32';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
@@ -12,10 +14,10 @@ import { createSpatialMotion, neighborhoodRoutes } from './spatial-motion.mjs?v=
 import { createSpatialTravel } from './spatial-travel.mjs?v=4';
 import { createSpatialShelter } from './spatial-shelter.mjs?v=3';
 import { createSpatialPerch } from './spatial-perch.mjs?v=4-rig-test';
-import { createCrowdMotion } from './spatial-crowd.mjs?v=2';
+import { createCrowdMotion } from './spatial-crowd.mjs?v=33-metric';
 import { createSpatialLife } from './spatial-life.mjs?v=2';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
-import { layoutVisibleCats } from './cat-layout.js?v=3';
+import { layoutVisibleCats } from './cat-layout.js?v=33-metric';
 import { createBodyFacing } from './body-facing.mjs?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
@@ -34,11 +36,8 @@ const W = 1672;
 const H = 941;
 const TAU = Math.PI * 2;
 const scale = canvas.width / W;
-let catDisplayScale = 1;
 let narrowScene = false;
 new ResizeObserver(([entry]) => {
-  // Recover some silhouette detail when the whole scene fits a narrow screen.
-  catDisplayScale = mix(1.08, 1, clamp((entry.contentRect.width - 360) / 360));
   narrowScene = entry.contentRect.width < 520;
 }).observe(canvas);
 const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
@@ -507,15 +506,9 @@ function paintRig(id,sprite,light,day){
 const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8, crouch: 11, jump: 4, leap: 4, land: 11 };
 function drawCat(cat, light) {
   const id = cat.sprite;
-  const x = cat.x * W;
-  const groundY = cat.y * H;
-  const lift = cat.perching ? clamp(cat.liftPx || 0, 0, 180) : 0;
-  const pad = hasRig(cat.id)?wallPadPixels(cat):0;
-  const y = groundY - lift - pad;
-  const shadowY = cat.perching ? groundY - clamp(cat.shadowLiftPx || 0, 0, lift)-(cat.onWall?pad:0) : groundY;
-  const depth = cat.perching ? clamp(((cat.depthY ?? cat.y) - .59) / .29) :
-    cat.layer === 'wall' ? .79 : clamp((cat.y - .59) / .29);
-  const size = mix(.52, 1.07, depth) * (id === 2 ? 1.15 : 1) * catDisplayScale;
+  const geom = metricCatGeometry(cat);
+  if(!geom) return;
+  const {x,y,shadowY,size,atlasWidth} = geom;
   const walk = cat.action === 'walk' || cat.action === 'trot';
   const crawl = cat.action === 'crawl';
   const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
@@ -537,8 +530,8 @@ function drawCat(cat, light) {
   const alpha = crawl ? .83 : 1;
 
   ctx.save();
-  ctx.translate(Math.round(x), Math.round(shadowY));
-  ctx.scale(size, size);
+  ctx.translate(geom.shadowX, shadowY);
+  ctx.scale(geom.shadowScale, geom.shadowScale);
   const shadowWeight = cat.perching ? clamp(cat.shadowScale ?? 1, 0, 1) : 1;
   const soft = light.visual.diffuse;
   if (illumination.cast > .005) {
@@ -582,9 +575,9 @@ function drawCat(cat, light) {
     const rigFrame=paintRig(cat.id,sprite,illumination,light.day);
     ctx.globalAlpha *= alpha;
     ctx.filter='none';
-    // Fixed orthographic ground marker; jump height is supplied only by the existing scene.
-    const fit=.81/.65;
-    ctx.drawImage(rigFrame,-64*size*fit,-(['lie','sleep','crawl','settle'].includes(sprite.action)?94:['sit','groom','yawn'].includes(sprite.action)?103:115)/150*100*size*fit,128*size*fit,100*size*fit);
+    const ax=rigFrame.width/2, ay=rigGroundAnchorY(sprite.action);
+    const k=atlasWidth/rigFrame.width;
+    ctx.drawImage(rigFrame,-ax*k,-ay*k,rigFrame.width*k,rigFrame.height*k);
     ctx.restore();
     return;
   }

@@ -1,3 +1,5 @@
+import {metricFootprint} from './metric-size.mjs?v=33-metric';
+
 // Ground-footpoint envelopes traced in normalized coordinates on the fixed
 // camera plate. These are renderer guides, not engine zone boundaries.
 // Make no placement guesses for a new feed zone/anchor/layer.
@@ -40,14 +42,7 @@ export function placementAllowed(cat, x, y) {
 }
 
 function spriteRect(cat, x, y) {
-  // This approximates the painted rectangle, not visible opaque pixels.
-  // Include phone silhouette scaling and extra room around pose changes.
-  const depth = cat.layer === 'wall' ? .79 : clamp((y - .59) / .29, 0, 1);
-  const scale = (.52 + .55 * depth) * (cat.sprite === 2 ? 1.15 : 1) * 1.08;
-  const footprint = Math.max(scale ** 2, .78 * scale);
-  const radius = 69 * footprint / 1672 + .006;
-  const rise = 108 * footprint / 941 + .005;
-  return [x - radius, y - rise, x + radius, y + .008];
+  return metricFootprint(cat,{x,y})??[x-.055,y-.12,x+.055,y+.01];
 }
 
 function overlap(a, b) {

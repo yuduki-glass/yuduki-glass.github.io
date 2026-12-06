@@ -1,4 +1,5 @@
-import { placementAllowed } from './cat-layout.js?v=2';
+import { placementAllowed } from './cat-layout.js?v=33-metric';
+import {metricFootprint} from './metric-size.mjs?v=33-metric';
 
 const W=1672, H=941;
 const anchors={ALLEY:[.57,.76], LOT:[.45,.665]};
@@ -17,15 +18,7 @@ function seed(s) {
 }
 
 export function crowdFootprint(cat,p=cat,padding=0) {
-  const scaledY=cat.perching ? cat.depthY ?? p.y : p.y;
-  const depth=!cat.perching && cat.layer==='wall' ? .79 : clamp((scaledY-.59)/.29,0,1);
-  // Enclose the painted opaque pose including phone-scale and spacing.
-  const scale=(.52+.55*depth)*(cat.sprite===2?1.15:1)*1.08;
-  const footprint=Math.max(scale**2,.78*scale);
-  const radius=69*footprint/W+.006+padding;
-  const rise=108*footprint/H+.005+padding;
-  const y=p.y-(cat.perching ? clamp(cat.liftPx||0,0,180) : 0)/H;
-  return [p.x-radius,y-rise,p.x+radius,y+.008+padding];
+  return metricFootprint(cat,p,padding)??[p.x-.055-padding,p.y-.12-padding,p.x+.055+padding,p.y+.01+padding];
 }
 
 function overlaps(a,b) {

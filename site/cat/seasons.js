@@ -79,7 +79,8 @@ export function createCloudLayer() {
   const sprites = cloudSprites();
   let position = 0;
   let previous = 0;
-  let cover = .38;
+  let cover;
+  let lastWeather;
   let drawingTime = -1;
   return (seconds, light, weather, skyMask) => {
     const step = seconds - previous;
@@ -87,7 +88,9 @@ export function createCloudLayer() {
     const prevailingSpeed = Math.min(16, 4 + (weather?.windSpeed ?? 9)*.47);
     const direction = Math.sin((weather?.windDirection ?? 250)*Math.PI/180);
     position -= step * prevailingSpeed * (Math.abs(direction) < .25 ? (direction < 0 ? -.25 : .25) : direction);
-    cover += ((weather?.cloudCover ?? 38)/100 - cover) * (1-Math.exp(-step/12));
+    if (cover === undefined || weather !== lastWeather) cover = light.visual.cover;
+    else cover += (light.visual.cover-cover)*(1-Math.exp(-step/12));
+    lastWeather = weather;
     const drawingTick = Math.floor(seconds*15);
     if (drawingTick === drawingTime) return layer;
     drawingTime = drawingTick;
@@ -101,7 +104,7 @@ export function createCloudLayer() {
       const shift = (position*depth + span*offset) % span;
       const x = (shift+span)%span - 500;
       const alpha = Math.max(0, Math.min(1, (cover-threshold)*4));
-      ctx.globalAlpha = alpha * (.83-night*.18);
+      ctx.globalAlpha = alpha * (.83-night*.18) * (1-light.visual.sheet*.92);
       ctx.drawImage(sprites[sprite], Math.round(x), 15+index%5*42, 170+depth*400, 40+depth*42);
     });
     ctx.globalAlpha = 1;

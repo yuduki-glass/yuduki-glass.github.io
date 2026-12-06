@@ -1,9 +1,10 @@
 import rigManifest from './rig-manifest.mjs?v=31-tone-r6';
 import {createCatRigRuntime,loadRigBitmap} from './cat-rig-runtime.mjs?v=31-bitmap';
 import {createRigPose,wallPadPixels} from './rig-pose.mjs?v=31-candidate';
-import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=3';
+import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=32';
+import { createCloudSheet, makeDiffusePlate, skyPalette } from './weather-visual.js?v=32';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
-import { createCloudLayer, seasonFor } from './seasons.js?v=8';
+import { createCloudLayer, seasonFor } from './seasons.js?v=32';
 import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=28';
@@ -83,7 +84,6 @@ let raf = 0;
 let previous = 0;
 let previousDraw = 0;
 let gradeMinute = -1;
-let lastRain = -1;
 let report;
 let lastWeatherAttempt = 0;
 let weatherRequest;
@@ -93,6 +93,7 @@ let rain = 0;
 let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
+const paintCloudSheet = createCloudSheet(W,340);
 const catMotion = createCatMotion({ quiet:true });
 const bodyFacing = createBodyFacing();
 const directionGroups = Object.freeze(['front','front-right','back-right','back','back-left','front-left','left','right']);
@@ -244,30 +245,24 @@ function drawFoliage(t) {
   }
 }
 
-function paintRainSky(light) {
-  if (!scenery.sky) return;
-  skyPaint.clearRect(0,0,W,rainSky.height);
-  const gradient = skyPaint.createLinearGradient(0,0,0,320);
-  const color = (dark, bright) => `rgb(${dark.map((value,i) => Math.round(mix(value,bright[i],light.day))).join(',')})`;
-  gradient.addColorStop(0,color([32,40,52],[72,83,97]));
-  gradient.addColorStop(1,color([57,68,82],[135,144,150]));
-  skyPaint.fillStyle = gradient;
-  skyPaint.fillRect(0,0,W,rainSky.height);
-  skyPaint.globalCompositeOperation = 'destination-in';
-  skyPaint.drawImage(scenery.sky,0,0);
-  skyPaint.globalCompositeOperation = 'source-over';
-  plate.drawImage(rainSky,0,0);
-}
-
 function paintRainRoad(light, wetness) {
   plate.save();
   plate.clip(rainRoad);
+  // Recolor baked blue puddle reflections toward the same overcast skylight.
+  if (light.visual.diffuse > .05) {
+    plate.globalCompositeOperation = 'color';
+    plate.globalAlpha = wetness*light.visual.diffuse*.73;
+    plate.fillStyle = `rgb(${skyPalette(light,light.visual,.64,0).join(',')})`;
+    plate.fillRect(0,565,W,H-565);
+    plate.globalCompositeOperation = 'source-over';
+  }
   plate.globalAlpha = wetness;
   const sheen = plate.createLinearGradient(0,565,0,H);
   const daylight = 1-light.night*.64;
-  sheen.addColorStop(0,'rgba(183,203,221,.14)');
-  sheen.addColorStop(.40,`rgba(181,204,224,${.37*daylight})`);
-  sheen.addColorStop(.77,`rgba(157,184,205,${.22*daylight})`);
+  const reflected = skyPalette(light,light.visual,.64,0).join(',');
+  sheen.addColorStop(0,`rgba(${reflected},.14)`);
+  sheen.addColorStop(.40,`rgba(${reflected},${.37*daylight})`);
+  sheen.addColorStop(.77,`rgba(${reflected},${.22*daylight})`);
   sheen.addColorStop(1,'rgba(21,35,51,.26)');
   plate.fillStyle = sheen;
   plate.fillRect(0,565,W,H-565);
@@ -324,7 +319,6 @@ function paintWetSurfaces(light) {
 
 function composePlate(light) {
   const raining = rainTarget() > 0;
-  if (raining) plate.filter = 'saturate(.62) brightness(.72)';
   const wetness = roadMoisture(report);
   const gloss = smooth(wetness);
   const { flowers, byBand, lightPatches, matteRoad } = scenery;
@@ -333,6 +327,11 @@ function composePlate(light) {
     const [image, y] = byBand(band);
     plate.globalAlpha = alpha;
     plate.drawImage(image,0,y,W,H,0,0,W,H);
+    if (band === 1 && light.visual.diffuse > .005) {
+      scenery.diffuseDay ??= makeDiffusePlate(image,y,W,H);
+      plate.globalAlpha = alpha*light.visual.diffuse;
+      plate.drawImage(scenery.diffuseDay,0,0);
+    }
     if (dryRoad) {
       const height = dryRoad.height/3;
       plate.globalAlpha = alpha*(1-gloss*.92);
@@ -352,10 +351,8 @@ function composePlate(light) {
   plate.globalAlpha = 1;
   if (flowers) blendPatch(flowers,40,538,light);
   plate.filter = 'none';
-  if (raining) {
-    paintRainSky(light);
-    paintWetSurfaces(light);
-  }
+  paintCloudSheet(plate,light,scenery.sky);
+  if (raining) paintWetSurfaces(light);
   if (wetness > .01) {
     plate.fillStyle = `rgba(20,31,47,${wetness*.17})`;
     plate.fill(rainRoad);
@@ -380,13 +377,11 @@ function composePlate(light) {
     plate.fillRect(0,0,W,H);
     plate.restore();
   }
-  plate.fillStyle = `rgba(49,67,92,${rain*.23})`;
-  plate.fillRect(0,0,W,H);
   refreshLeafLayers();
 }
 
 function drawClouds(t, light) {
-  if (scenery.sky && rainTarget() === 0) ctx.drawImage(clouds(t,light,report,scenery.sky),0,0);
+  if (scenery.sky && light.visual.sheet < .98) ctx.drawImage(clouds(t,light,report,scenery.sky),0,0);
 }
 
 // Clip each cat against scene objects before painting it; repainting the
@@ -545,14 +540,28 @@ function drawCat(cat, light) {
   ctx.translate(Math.round(x), Math.round(shadowY));
   ctx.scale(size, size);
   const shadowWeight = cat.perching ? clamp(cat.shadowScale ?? 1, 0, 1) : 1;
-  ctx.fillStyle = `rgba(43,31,42,${illumination.cast * shadowWeight})`;
-  ctx.beginPath();
-  ctx.ellipse(-illumination.shadowFrom,2,43,6,-.08,0,TAU);
-  ctx.fill();
-  ctx.fillStyle = `rgba(12,15,22,${illumination.contact * shadowWeight})`;
-  ctx.beginPath();
-  ctx.ellipse(0,0,37,4,0,0,TAU);
-  ctx.fill();
+  const soft = light.visual.diffuse;
+  if (illumination.cast > .005) {
+    ctx.save();
+    ctx.translate(-illumination.shadowFrom,2);
+    ctx.rotate(-.08);
+    ctx.scale(1,.14+soft*.05);
+    const radius = 43+soft*4;
+    const edge = ctx.createRadialGradient(0,0,radius*(.83-soft*.51),0,0,radius);
+    edge.addColorStop(0,`rgba(43,31,42,${illumination.cast * shadowWeight})`);
+    edge.addColorStop(1,'rgba(43,31,42,0)');
+    ctx.fillStyle=edge;
+    ctx.fillRect(-radius,-radius,radius*2,radius*2);
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.scale(1,.108+soft*.025);
+  const contact=ctx.createRadialGradient(0,0,37*(.77-.45*soft),0,0,37);
+  contact.addColorStop(0,`rgba(12,15,22,${illumination.contact * shadowWeight})`);
+  contact.addColorStop(1,'rgba(12,15,22,0)');
+  ctx.fillStyle=contact;
+  ctx.fillRect(-37,-37,74,74);
+  ctx.restore();
   ctx.restore();
 
   const request=hasRig(cat.id)?rigPose.sample(cat,x,y,elapsed*1000,size):null;
@@ -801,11 +810,10 @@ function weather(t) {
 
 function render() {
   const minute = nowInJapan.minute;
-  if (minute !== gradeMinute || Math.abs(rain-lastRain) > .025) {
+  if (minute !== gradeMinute) {
     const forecastTime = Date.parse(`${nowInJapan.date}T${nowInJapan.label}:00+09:00`);
     currentLight = sceneLighting(forecastTime, report);
     gradeMinute = minute;
-    lastRain = rain;
     composePlate(currentLight);
   }
   ctx.setTransform(scale,0,0,canvas.height/H,0,0);

@@ -1,3 +1,4 @@
+import { weatherVisual } from './weather-visual.js?v=32';
 // Same location as the forecast. Angles are in degrees, azimuth clockwise from north.
 export const forecastSite = Object.freeze({ latitude: 35.74, longitude: 139.85 });
 const rad = Math.PI / 180;
@@ -35,9 +36,9 @@ const houses = [
 export function sceneLighting(timestamp, weather) {
   const { altitude, azimuth } = solarPosition(timestamp);
   const minute = ((Math.floor(timestamp/60000)+540)%1440+1440)%1440;
-  const cloudCover = clamp((weather?.cloudCover ?? 38)/100);
-  const skyInColor = [45,48].includes(weather?.code) || weather?.code >= 51
-    ? .16 : 1 - .83*cloudCover;
+  const visual = weatherVisual(weather);
+  const cloudCover = visual.cover;
+  const skyInColor = .16 + .84*visual.direct;
   const twilight = fade(-14,-3,altitude)*(1-fade(1,14,altitude));
   const morning = azimuth < 180;
   const lightFrom = Math.sin((azimuth-270)*rad);
@@ -53,7 +54,7 @@ export function sceneLighting(timestamp, weather) {
   const predawn = 1-fade(4*60+15,5*60,minute);
   sources.push(street, street*(1-Math.max(late,predawn)*.86));
   return {
-    cloudCover,
+    cloudCover, visual,
     day: daylight,
     night: 1-daylight,
     dawn: morning ? twilight*skyInColor : 0,
@@ -132,9 +133,7 @@ const emitters = [[152,354],[1056,445],[1198,457],[1411,350],[1204,372],[1438,37
 const shelter = [[628,588,220,118,.72],[1490,723,155,250,.57]];
 
 export function catLighting(x, y, light, weather) {
-  const cloud = light.cloudCover;
-  const rain = weather?.code >= 51;
-  const diffuse = rain ? .92 : Math.max(cloud, [45,48].includes(weather?.code) ? .84 : 0);
+  const { liquid: rain, diffuse } = light.visual;
   const twilight = light.dawn + light.dusk;
   let shade = 0;
   for (const [cx,cy,rx,ry,amount] of shelter) {

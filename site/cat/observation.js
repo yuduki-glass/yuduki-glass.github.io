@@ -1,7 +1,7 @@
 import { prepareFoliageMotion, refreshFoliageMotion, drawFoliageMotion } from './foliage.mjs?v=34-natural';
 import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
 import { rigGroundAnchorY } from './metric-rig.mjs?v=33-metric';
-import rigManifest from './rig-manifest.mjs?v=31-tone-r6';
+import rigManifest from './rig-manifest.mjs?v=34-grounded';
 import {createCatRigRuntime,loadRigBitmap} from './cat-rig-runtime.mjs?v=31-bitmap';
 import {createRigPose} from './rig-pose.mjs?v=31-candidate';
 import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=32';
@@ -15,10 +15,10 @@ import { createSpatialMotion, neighborhoodRoutes } from './spatial-motion.mjs?v=
 import { createSpatialTravel } from './spatial-travel.mjs?v=4';
 import { createSpatialShelter } from './spatial-shelter.mjs?v=3';
 import { createSpatialPerch } from './spatial-perch.mjs?v=4-rig-test';
-import { createCrowdMotion } from './spatial-crowd.mjs?v=33-metric';
+import { createCrowdMotion } from './spatial-crowd.mjs?v=34-grounded';
 import { createSpatialLife } from './spatial-life.mjs?v=2';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
-import { layoutVisibleCats } from './cat-layout.js?v=33-metric';
+import { layoutVisibleCats } from './cat-layout.js?v=34-grounded';
 import { createBodyFacing } from './body-facing.mjs?v=1';
 import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
 
@@ -423,10 +423,8 @@ function paintRig(id,sprite,light,day){
 }
 
 const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8, crouch: 11, jump: 4, leap: 4, land: 11 };
-function drawCat(cat, light) {
+function drawCat(cat, light, geom) {
   const id = cat.sprite;
-  const geom = metricCatGeometry(cat);
-  if(!geom) return;
   const {x,y,shadowY,size,atlasWidth} = geom;
   const walk = cat.action === 'walk' || cat.action === 'trot';
   const crawl = cat.action === 'crawl';
@@ -592,8 +590,13 @@ function drawVisibleCats(light) {
   lastVisualCats = visualCats;
   writeVisibility(visibilityCounts(positions, visualCats));
   const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]
-    .sort((a, b) => a.y - b.y || a.sprite - b.sprite);
-  for (const cat of drawn) {
+    .map(cat => ({cat,geom:metricCatGeometry(cat)}))
+    .filter(({geom}) => geom)
+    // Same geometry as the projection: the closer actor must cover the far
+    // one, even if a ground step makes their screen baselines misleading.
+    .sort((a,b)=>a.geom.px.pxPerM-b.geom.px.pxPerM ||
+      a.cat.y-b.cat.y || a.cat.sprite-b.cat.sprite);
+  for (const {cat,geom} of drawn) {
     ctx.save();
     if (cat.departure) ctx.globalAlpha = cat.departureAlpha;
     if (cat.layer === 'behindWall') ctx.clip(outsideDistantWall, 'evenodd');
@@ -602,7 +605,7 @@ function drawVisibleCats(light) {
       ctx.clip(outsideCar, 'evenodd');
       ctx.clip(outsideCarportPost, 'evenodd');
     }
-    drawCat(cat, light);
+    drawCat(cat, light, geom);
     ctx.restore();
   }
 }

@@ -1,4 +1,4 @@
-import { placementAllowed } from './cat-layout.js?v=33-metric';
+import { placementAllowed } from './cat-layout.js?v=34-grounded';
 import {metricFootprint} from './metric-size.mjs?v=33-metric';
 
 const W=1672, H=941;

@@ -63,6 +63,38 @@ function scenicAllowed(cat,x,y) {
     Math.abs(cat.x-a[0])<1e-6&&Math.abs(cat.y-a[1])<1e-6&&inPolygon(x,y,scenicAlley);
 }
 
+// Visual-only reading of overlap. Strongly penalize covering most of a smaller
+// cat, not harmless outer alpha padding or an incidental crossing silhouette.
+function overlapCost(a,b){
+  const width=Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]));
+  const height=Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+  const smaller=Math.min((a[2]-a[0])*(a[3]-a[1]),(b[2]-b[0])*(b[3]-b[1]));
+  const portion=smaller?width*height/smaller:0;
+  return portion**3*4 + width*height*70;
+}
+function optimizePresent(items){
+  // A handful of passes at snapshot time only, never per frame. Do not move
+  // surviving actors after a refresh, or reposition explicit observations.
+  const entries=items.filter(p=>p.canOptimize&&!p.pinned);
+  if(!entries.length)return;
+  for(let pass=0;pass<3;pass++){
+    let moved=false;
+    for(const p of entries){
+      const cost=(x,y,rect)=>items.reduce((sum,q)=>q===p?sum:sum+
+        (x===q.cat.x&&y===q.cat.y?1000:overlapCost(rect,q.rect)),0)+
+        .045*Math.hypot(x-p.cat.anchorX,y-p.cat.anchorY);
+      let best={score:cost(p.cat.x,p.cat.y,p.rect),x:p.cat.x,y:p.cat.y,rect:p.rect};
+      for(const point of p.valid){
+        const [x,y]=point,rect=spriteRect(p.cat,x,y),score=cost(x,y,rect);
+        if(score<best.score-.0001)best={score,x,y,rect};
+      }
+      if(best.x===p.cat.x&&best.y===p.cat.y)continue;
+      p.cat.x=best.x;p.cat.y=best.y;p.rect=best.rect;moved=true;
+    }
+    if(!moved)break;
+  }
+}
+
 export function layoutVisibleCats(cats,{neighborhood=false,previous=[]}={}) {
   const counts = new Map();
   const anchorKey = cat => `${cat.x},${cat.y},${cat.layer}`;
@@ -84,8 +116,10 @@ export function layoutVisibleCats(cats,{neighborhood=false,previous=[]}={}) {
     const candidates = [[cat.x, cat.y], ...spots,
       ...(crowded ? envelopes[cat.zone]?.slots || [] : []), ...(stay ? [[stable.x,stable.y]] : [])];
     let best;
+    const valid=[];
     for (const [x, y] of candidates) {
       if (!placementAllowed(cat, x, y) && !(neighborhood&&scenicAllowed(cat,x,y))) continue;
+      valid.push([x,y]);
       const rect = spriteRect(cat, x, y);
       const score = placed.reduce((sum, p) => sum + overlap(rect, p.rect) * 3000 +
         (x === p.cat.x && y === p.cat.y ? 1000 : 0), 0) +
@@ -94,9 +128,12 @@ export function layoutVisibleCats(cats,{neighborhood=false,previous=[]}={}) {
         (stay && x===stable.x&&y===stable.y ? .04 : 0);
       if (!best || score < best.score) best = { score, rect, x, y };
     }
-    placed.push({ rect: best.rect, cat: { ...cat,
+    const pinned=Boolean(stay&&neighborhood&&crowded&&valid.some(([x,y])=>x===stable.x&&y===stable.y));
+    if(pinned) best={x:stable.x,y:stable.y,rect:spriteRect(cat,stable.x,stable.y)};
+    placed.push({ rect: best.rect,valid,pinned,canOptimize:neighborhood&&crowded&&valid.length>1, cat: { ...cat,
       x: best.x, y: best.y, lockPosition: crowded, anchorX: cat.x, anchorY: cat.y } });
   }
+  if(neighborhood)optimizePresent(placed);
   return {
     cats: placed.map(p => p.cat).sort((a, b) => a.y - b.y || a.sprite - b.sprite),
     crowded: placed.some((a, i) => placed.slice(i + 1).some(b => overlap(a.rect, b.rect) > .00008)),

@@ -1,3 +1,4 @@
+import { prepareFoliageMotion, refreshFoliageMotion, drawFoliageMotion } from './foliage.mjs?v=34-natural';
 import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
 import { rigGroundAnchorY } from './metric-rig.mjs?v=33-metric';
 import rigManifest from './rig-manifest.mjs?v=31-tone-r6';
@@ -162,88 +163,6 @@ function blendPatch(patch, x, y, light) {
   plate.globalAlpha = 1;
 }
 
-// Sample leaf tips and flower heads while keeping trunks, pots and walls fixed.
-const leafClusters = [
-  [290,42,60,29], [436,30,63,25], [540,54,41,31], [641,37,53,29],
-  [741,26,53,21], [870,47,48,31], [920,101,55,54], [841,103,30,29],
-  [385,288,49,47], [444,248,52,42], [512,285,53,44],
-  [408,409,51,38], [544,493,40,39],
-  [879,341,37,31], [921,370,35,26], [960,324,28,23],
-  [1490,483,42,33], [1544,423,55,44], [1621,398,47,57],
-  [133,611,73,63], [39,636,36,44], [32,797,31,57],
-  [203,899,39,41], [310,852,48,49], [1557,733,51,56], [1621,811,48,53],
-];
-
-function prepareFoliage(atlas) {
-  const sample = document.createElement('canvas');
-  const pixels = sample.getContext('2d', { willReadFrequently: true });
-  return leafClusters.map(([cx,cy,rx,ry], index) => {
-    const x = cx-rx, y = cy-ry, w = rx*2, h = ry*2;
-    sample.width = w;
-    sample.height = h;
-    pixels.drawImage(atlas,x,y+H,w,h,0,0,w,h);
-    const image = pixels.getImageData(0,0,w,h);
-    for (let row=0; row<h; row++) {
-      for (let col=0; col<w; col++) {
-        const p = (row*w+col)*4;
-        const [r,g,b] = image.data.subarray(p,p+3);
-        const chroma = Math.max(r,g)-b;
-        const edge = 1 - ((col-rx)/rx)**2 - ((row-ry)/ry)**2;
-        const leaf = r+g > 92 && b < Math.max(r,g)*.81;
-        image.data[p+3] = leaf ? Math.round(255 * clamp(edge*2) * clamp((chroma-20)/29)) : 0;
-      }
-    }
-    const matte = document.createElement('canvas');
-    matte.width = w;
-    matte.height = h;
-    matte.getContext('2d').putImageData(image,0,0);
-    const layer = document.createElement('canvas');
-    layer.width = w;
-    layer.height = h;
-    return { x,y,w,h,matte,layer,phase:index*2.39 };
-  });
-}
-
-function refreshLeafLayers() {
-  for (const { x,y,w,h,matte,layer } of foliage) {
-    const g = layer.getContext('2d');
-    g.globalCompositeOperation = 'source-over';
-    g.clearRect(0,0,w,h);
-    g.drawImage(background,x*scale,y*canvas.height/H,w*scale,h*canvas.height/H,0,0,w,h);
-    g.globalCompositeOperation = 'destination-in';
-    g.drawImage(matte,0,0);
-  }
-}
-
-function drawFoliage(t) {
-  const speed = report?.windSpeed ?? 5;
-  const wind = clamp(speed / 22);
-  // A visible baseline breeze with stronger motion as forecast wind increases.
-  const strength = 7 + wind*13;
-  const forecastDirection = -Math.sin((report?.windDirection ?? 250)*Math.PI/180);
-  const direction = forecastDirection < 0 ? -1 : 1;
-  for (const { x,y,w,h,layer,phase } of foliage) {
-    const hanging = y < 120;
-    const anchorY = hanging ? 0 : h;
-    const across = direction > 0 ? x : W-x;
-    const localTime = t-across/670;
-    // Two slow waves vary the length and spacing of the gusts.
-    const gust = smooth(clamp(.48 + .37*Math.sin(localTime*.82)
-      + .24*Math.sin(localTime*1.38+1.1)));
-    const bend = Math.sin(localTime*2.05+phase);
-    const flutter = Math.sin(localTime*4.1+phase)*.13;
-    const sway = strength*(direction*gust*.67 + (bend+flutter)*(.34+gust*.28));
-    const lift = Math.sin(localTime*2.05+phase-.85)*strength*(.10+gust*.09);
-    ctx.save();
-    ctx.translate(x+w/2,y+anchorY);
-    // Leaf tips travel farther than the base, with a slight rise and fall.
-    const sign = hanging ? 1 : -1;
-    ctx.transform(1,0,sign*sway/h,1+sign*lift/h,0,0);
-    ctx.drawImage(layer,-w/2,-anchorY);
-    ctx.restore();
-  }
-}
-
 function paintRainRoad(light, wetness) {
   plate.save();
   plate.clip(rainRoad);
@@ -376,7 +295,7 @@ function composePlate(light) {
     plate.fillRect(0,0,W,H);
     plate.restore();
   }
-  refreshLeafLayers();
+  refreshFoliageMotion(foliage,background,scale,canvas.height/H);
 }
 
 function drawClouds(t, light) {
@@ -812,7 +731,7 @@ function render() {
   ctx.setTransform(scale,0,0,canvas.height/H,0,0);
   ctx.drawImage(background,0,0,W,H);
   drawClouds(elapsed,currentLight);
-  if (!paused) drawFoliage(elapsed);
+  if (!paused) drawFoliageMotion(ctx,foliage,elapsed,report);
   drawVisibleCats(currentLight);
   weather(elapsed);
 }
@@ -913,7 +832,7 @@ function refreshSeason() {
   loadSeason(season).then(next => {
     if (seasonRequested !== season) return;
     scenery = next;
-    foliage = prepareFoliage(next.atlas);
+    foliage = prepareFoliageMotion(next.atlas,H,season);
     gradeMinute = -1;
     if (paused) render();
   }).catch(() => {
@@ -946,7 +865,7 @@ async function start() {
       resume();
     }
   });
-  if (scenery.atlas) foliage = prepareFoliage(scenery.atlas);
+  if (scenery.atlas) foliage = prepareFoliageMotion(scenery.atlas,H,season);
   updateClock();
   render();
   status.hidden = true;

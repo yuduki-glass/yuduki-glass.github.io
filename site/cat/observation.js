@@ -1,3 +1,5 @@
+import {createSeatedLife,mayMoveWhileSeated} from './seated-life.mjs?v=37-seated';
+import seatedManifest from './seated-atlases.mjs?v=37-seated';
 import {createPuddleRipples} from './ripples.mjs?v=36-rain';
 import { prepareFoliageMotion, refreshFoliageMotion, drawFoliageMotion } from './foliage.mjs?v=34-natural';
 import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
@@ -376,6 +378,16 @@ const hasRig=id=>rigOn&&Object.hasOwn(rigManifest.cats,id);
 const rigAssets=createCatRigRuntime(rigManifest,{baseURL:new URL('./art/rig/',import.meta.url),maxEntries:30,
   maxPending:2,loadImage:loadRigBitmap,keepIdentity:true,maxDecodedBytes:36*1024*1024,maxPendingBytes:27*1024*1024,onReady:()=>{if(paused&&background)render();}});
 const rigPose=createRigPose({frameCount:rigAssets.frameCount,bridgeRest:true,natural:true});
+// Optional, deliberately separate from the primary rig and from capture.
+const seatAssetOptions={baseURL:new URL('./art/rig/',import.meta.url),maxEntries:4,maxPending:2,
+  loadImage:loadRigBitmap,maxDecodedBytes:4*1024*1024,maxPendingBytes:2*1024*1024};
+const seatAssets=(()=>{
+  try { return seatedManifest?createCatRigRuntime(seatedManifest,seatAssetOptions):null; }
+  catch { return null; } // No optional animation is worth preventing the scene from drawing.
+})();
+const seatedLife=createSeatedLife({supports:(id,direction,action)=>
+  !!seatAssets?.frameCount({id,direction,action})});
+
 // One bounded small lighting buffer per supported ID, not per atlas or pose.
 const rigPaintBank = new Map();
 const quantizeTint = value => Math.round(value*128)/128;
@@ -478,7 +490,11 @@ function drawCat(cat, light, geom) {
   ctx.restore();
 
   const request=hasRig(cat.id)?rigPose.sample(cat,x,y,elapsed*1000,size):null;
-  const sprite=request?rigAssets.getFrame(request):null;
+  const baseSprite=request?rigAssets.getFrame(request):null;
+  const seated=seatAssets&&seatedLife.sample({id:cat.id,direction:request?.direction,
+    t:elapsed*1000,x,y,night:light.day<.3,rain,eligible:mayMoveWhileSeated(cat,request,baseSprite,{paused,rain})},
+    seatAssets.getFrame);
+  const sprite=seated||baseSprite;
   // Start only the immediate constrained next pose. All other banks remain
   // demand-loaded, and holding a pose never changes the cat's location.
   if(request){
@@ -495,7 +511,7 @@ function drawCat(cat, light, geom) {
     const rigFrame=paintRig(cat.id,sprite,illumination,light.day);
     ctx.globalAlpha *= alpha;
     ctx.filter='none';
-    const ax=rigFrame.width/2, ay=rigGroundAnchorY(sprite.action);
+    const ax=rigFrame.width/2, ay=rigGroundAnchorY(seated ? 'sit' : sprite.action);
     const k=atlasWidth/rigFrame.width;
     ctx.drawImage(rigFrame,-ax*k,-ay*k,rigFrame.width*k,rigFrame.height*k);
     ctx.restore();
@@ -545,6 +561,7 @@ function drawCat(cat, light, geom) {
 
 function drawVisibleCats(light) {
   if (positions.expiresAt <= Date.now()) {
+    seatedLife.clear();
     if (positions.status === 'available') {
       positions = { ...positions, status: 'unavailable', cats: [] };
       setCatStatus(positions);
@@ -591,6 +608,7 @@ function drawVisibleCats(light) {
   const posedCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, night, blockedIds });
   const visualCats = bodyFacing.sample(posedCats, visualTime, { reducedMotion: paused });
   lastVisualCats = visualCats;
+  if(seatAssets)seatedLife.prune(new Set(visualCats.filter(cat=>!cat.concealed).map(cat=>cat.id)));
   writeVisibility(visibilityCounts(positions, visualCats));
   const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]
     .map(cat => ({cat,geom:metricCatGeometry(cat)}))
@@ -850,11 +868,15 @@ async function start() {
   motion.addEventListener('change', event => {
     paused = event.matches;
     if (paused) { spatialTravel.clear(); spatialShelter.clear(); spatialPerch.clear();
-      spatialCrowd.clear(); spatialLife.clear(); cosmeticExits.clear(); }
+      spatialCrowd.clear(); spatialLife.clear(); cosmeticExits.clear(); seatedLife.clear(); seatAssets?.clear(); }
     resume();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stop();
+    if (document.hidden) {
+      stop();
+      seatedLife.clear();
+      seatAssets?.clear();
+    }
     else {
       updateClock();
       updateWeather();

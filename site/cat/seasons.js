@@ -1,3 +1,4 @@
+import {drawDistantBirds} from './sky-motion.mjs?v=36-rain';
 // The garden follows the observation site's Japan calendar.
 export function seasonFor(date) {
   const month = Number(date.slice(5,7));
@@ -42,35 +43,6 @@ function cloudSprites() {
   });
 }
 
-function drawSkyTraffic(ctx, seconds, light) {
-  if (light.night > .55) return;
-  const birds = (seconds+38)%47;
-  if (birds < 12) {
-    ctx.fillStyle = '#343846';
-    ctx.globalAlpha = .76*(1-light.night);
-    for (let i=0; i<4; i++) {
-      const x = Math.round(916+birds*55-i*24);
-      const y = Math.round(138-birds*3+i*6+5*Math.sin(birds+i));
-      const wing = Math.round(3*Math.sin(birds*11+i*1.8));
-      ctx.fillRect(x-2,y,5,2);
-      ctx.fillRect(x-5,y+wing,3,2);
-      ctx.fillRect(x+3,y+wing,3,2);
-    }
-  }
-  const plane = (seconds+102)%125;
-  if (plane < 21) {
-    const x = Math.round(1710-plane*45);
-    const y = Math.round(74+plane*.8);
-    ctx.globalAlpha = .78*(1-light.night);
-    ctx.fillStyle = '#f9eeda';
-    ctx.fillRect(x-7,y,14,2);
-    ctx.fillRect(x-1,y-3,3,8);
-    ctx.fillRect(x+5,y-2,2,4);
-    ctx.globalAlpha *= .35;
-    ctx.fillRect(x+10,y,30,1);
-  }
-}
-
 export function createCloudLayer() {
   const layer = document.createElement('canvas');
   layer.width = WIDTH;
@@ -109,7 +81,7 @@ export function createCloudLayer() {
     });
     ctx.globalAlpha = 1;
     ctx.filter = 'none';
-    drawSkyTraffic(ctx, seconds, light);
+    drawDistantBirds(ctx,seconds,light,weather);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'destination-in';
     ctx.drawImage(skyMask,0,0,WIDTH,SKY_HEIGHT);

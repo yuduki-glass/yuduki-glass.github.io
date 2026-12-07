@@ -1,3 +1,4 @@
+import {createPuddleRipples} from './ripples.mjs?v=36-rain';
 import { prepareFoliageMotion, refreshFoliageMotion, drawFoliageMotion } from './foliage.mjs?v=34-natural';
 import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
 import { rigGroundAnchorY } from './metric-rig.mjs?v=33-metric';
@@ -7,7 +8,7 @@ import {createRigPose} from './rig-pose.mjs?v=35-quiet';
 import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=32';
 import { createCloudSheet, makeDiffusePlate, skyPalette } from './weather-visual.js?v=32';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
-import { createCloudLayer, seasonFor } from './seasons.js?v=32';
+import { createCloudLayer, seasonFor } from './seasons.js?v=36-rain';
 import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=28';
@@ -90,6 +91,8 @@ let weatherRequest;
 const readWeather = createWeatherReader();
 let nowInJapan;
 let rain = 0;
+let roadWetness=0;
+const puddleRipples=createPuddleRipples();
 let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
@@ -237,7 +240,7 @@ function paintWetSurfaces(light) {
 
 function composePlate(light) {
   const raining = rainTarget() > 0;
-  const wetness = roadMoisture(report);
+  const wetness = roadWetness=roadMoisture(report);
   const gloss = smooth(wetness);
   const { flowers, byBand, lightPatches, matteRoad } = scenery;
   for (const [band, alpha] of [[2,1],[1,light.day],[0,light.dusk*.48]]) {
@@ -699,28 +702,19 @@ function weather(t) {
   ctx.lineWidth = 1.2;
   ctx.strokeStyle = `rgba(219,230,237,${.18+rain*.37})`;
   ctx.beginPath();
-  for (let i=0; i<240; i++) {
+  const wind=Number.isFinite(report?.windSpeed)&&Number.isFinite(report?.windDirection)?
+    -Math.sin(report.windDirection*Math.PI/180)*Math.min(1,report.windSpeed/26):0;
+  const density=Math.round(70+170*rain);
+  for (let i=0; i<density; i++) {
     const velocity = 310+(i*213 % 275);
     const y = (i*1337 + t*velocity) % (H+60)-30;
     const x = (i*1379 + Math.floor((i*1337+t*velocity)/(H+60))*143+y*.14) % (W+40);
     ctx.moveTo(x,y);
-    ctx.lineTo(x+3,y+12+(i%8));
+    ctx.lineTo(x+.8+wind*5,y+12+(i%8));
   }
   ctx.stroke();
-  ctx.clip(rainRoad);
-  ctx.lineWidth = 1.2;
-  for (let i=0; i<38; i++) {
-    const x = 540+(i*271)%980;
-    const y = 592+(i*137)%349;
-    const cycle = (t*1.4+i*.381)%1;
-    const width = 1 + cycle*(y-520)*.017;
-    ctx.strokeStyle = `rgba(209,220,230,${(1-cycle)*rain*.31})`;
-    ctx.beginPath();
-    ctx.moveTo(x-width,y);
-    ctx.lineTo(x+width,y);
-    ctx.stroke();
-  }
   ctx.restore();
+  puddleRipples(ctx,t,rain,roadWetness,{night:currentLight.night,diffuse:currentLight.visual.diffuse});
 }
 
 function render() {

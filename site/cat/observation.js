@@ -1,12 +1,11 @@
-import {createSeatedLife,mayMoveWhileSeated} from './seated-life.mjs?v=37-seated';
-import seatedManifest from './seated-atlases.mjs?v=37-seated';
+import respManifest from './art/resp/resp-manifest.mjs?v=39-legacy';
+import gestureManifest from './art/gesture/gesture-manifest.mjs?v=39-legacy';
+import {createQuietGestures,quietIntent,quietEligible} from './quiet-gestures.mjs?v=39-legacy';
+import {breathingLevel,breathingPose} from './breath-cycle.mjs?v=39-legacy';
 import {createPuddleRipples} from './ripples.mjs?v=36-rain';
 import { prepareFoliageMotion, refreshFoliageMotion, drawFoliageMotion } from './foliage.mjs?v=34-natural';
 import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
-import { rigGroundAnchorY } from './metric-rig.mjs?v=33-metric';
-import rigManifest from './rig-manifest.mjs?v=34-grounded';
-import {createCatRigRuntime,loadRigBitmap} from './cat-rig-runtime.mjs?v=31-bitmap';
-import {createRigPose} from './rig-pose.mjs?v=35-quiet';
+import {createRigPose,RIG_CLIP_FRAMES} from './rig-pose.mjs?v=35-quiet';
 import { sceneLighting, prepareLights, catLighting, rigCoatGrade } from './lighting.js?v=38-coat';
 import { createCloudSheet, makeDiffusePlate, skyPalette } from './weather-visual.js?v=32';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
@@ -40,9 +39,10 @@ const W = 1672;
 const H = 941;
 const TAU = Math.PI * 2;
 const scale = canvas.width / W;
-let narrowScene = false;
+let narrowScene = false, sceneCSSWidth=0;
 new ResizeObserver(([entry]) => {
-  narrowScene = entry.contentRect.width < 520;
+  sceneCSSWidth=entry.contentRect.width;
+  narrowScene=sceneCSSWidth<520;
 }).observe(canvas);
 const clamp = (n, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, n));
 const mix = (a, b, f) => a + (b - a) * f;
@@ -101,8 +101,6 @@ const clouds = createCloudLayer();
 const paintCloudSheet = createCloudSheet(W,340);
 const catMotion = createCatMotion({ quiet:true });
 const bodyFacing = createBodyFacing();
-const directionGroups = Object.freeze(['front','front-right','back-right','back','back-left','front-left','left','right']);
-let directionalAtlas, directionalRequest, lastDirectionalAttempt = -Infinity;
 const spatialMotion = createSpatialMotion({ getRoutes: neighborhoodRoutes, quiet:true, neighborhood:true,natural:true });
 const spatialTravel = createSpatialTravel({ getLocalRoutes:neighborhoodRoutes });
 const spatialShelter = createSpatialShelter({ quiet:true });
@@ -127,21 +125,6 @@ async function loadCatAtlas(path, rows) {
   } catch {
     return null;
   }
-}
-
-function ensureDirectionalAtlas(snapshot) {
-  if ((rigOn&&snapshot.cats.length&&snapshot.cats.every(cat=>Object.hasOwn(rigManifest.cats,cat.id))) ||
-      directionalAtlas || directionalRequest || !snapshot.cats.length ||
-      Date.now() - lastDirectionalAttempt < pollInterval) return;
-  lastDirectionalAttempt = Date.now();
-  directionalRequest = image('./art/cats-directions.webp?v=1').then(atlas => {
-    if (atlas.naturalWidth !== 15 * 128 || atlas.naturalHeight !== 100 * 10 * directionGroups.length) return;
-    directionalAtlas = atlas;
-    shadedFrames.clear();
-    if (paused) render();
-  }).catch(() => {
-    // A failed optional atlas never changes the positions or prevents the legacy sprites drawing.
-  }).finally(() => { directionalRequest = undefined; });
 }
 
 function ensureExpandedAtlas(snapshot) {
@@ -320,73 +303,8 @@ const outsideCarportPost = outside(carportPost);
 const outsideGardenWall = outside(gardenWall);
 const outsideDistantWall = outside(distantWall);
 
-const catFrame = document.createElement('canvas');
-catFrame.width = 128;
-catFrame.height = 100;
-const catPaint = catFrame.getContext('2d');
-
-// The dense v3 view shades each distinct pose at a given light state once,
-// rather than running the filters on the large scene canvas every frame.
-const shadedFrames = new Map();
 const lightFilter = light => `saturate(${light.saturation}) contrast(${light.contrast}) brightness(${light.exposure})`;
-function paintCatFrame(id, frame, facing, illumination, angleRow) {
-  catPaint.clearRect(0,0,128,100);
-  const atlas = angleRow < 0 ? sprites : directionalAtlas;
-  const row = angleRow < 0 ? id : angleRow*10 + id;
-  catPaint.drawImage(atlas,frame*128,row*100,128,100,0,0,128,100);
-  catPaint.save();
-  catPaint.globalCompositeOperation = 'source-atop';
-  const direction = illumination.directional*facing;
-  const shading = catPaint.createLinearGradient(direction < 0 ? 128 : 0,100,direction < 0 ? 0 : 128,0);
-  shading.addColorStop(0, `rgba(35,55,90,${illumination.cool + Math.abs(direction)*.55})`);
-  shading.addColorStop(1, `rgba(207,141,84,${illumination.warm})`);
-  catPaint.fillStyle = shading;
-  catPaint.fillRect(0,0,128,100);
-  const skyReflection = catPaint.createLinearGradient(0,0,0,100);
-  skyReflection.addColorStop(0, `rgba(113,132,163,${illumination.skyFill*.54})`);
-  skyReflection.addColorStop(1,'rgba(113,132,163,0)');
-  catPaint.fillStyle = skyReflection;
-  catPaint.fillRect(0,0,128,100);
-  catPaint.restore();
-}
-function bufferedCatFrame(id, frame, facing, illumination, filter, angleRow) {
-  const key = [id, frame, facing, angleRow, illumination.directional, illumination.cool,
-    illumination.warm, illumination.skyFill, filter].join('|');
-  if (shadedFrames.has(key)) {
-    const asset = shadedFrames.get(key);
-    shadedFrames.delete(key);
-    shadedFrames.set(key, asset);
-    return asset;
-  }
-  const asset = document.createElement('canvas');
-  asset.width = 128;
-  asset.height = 100;
-  const draw = asset.getContext('2d');
-  if (!draw || !('filter' in draw)) return null;
-  paintCatFrame(id, frame, facing, illumination, angleRow);
-  draw.filter = filter;
-  draw.drawImage(catFrame, 0, 0);
-  shadedFrames.set(key, asset);
-  if (shadedFrames.size > 64) shadedFrames.delete(shadedFrames.keys().next().value);
-  return asset;
-}
-
-
-const rigOn=!new URL(location.href).searchParams.has('legacy');
-const hasRig=id=>rigOn&&Object.hasOwn(rigManifest.cats,id);
-
-const rigAssets=createCatRigRuntime(rigManifest,{baseURL:new URL('./art/rig/',import.meta.url),maxEntries:30,
-  maxPending:2,loadImage:loadRigBitmap,keepIdentity:true,maxDecodedBytes:36*1024*1024,maxPendingBytes:27*1024*1024,onReady:()=>{if(paused&&background)render();}});
-const rigPose=createRigPose({frameCount:rigAssets.frameCount,bridgeRest:true,natural:true});
-// Optional, deliberately separate from the primary rig and from capture.
-const seatAssetOptions={baseURL:new URL('./art/rig/',import.meta.url),maxEntries:4,maxPending:2,
-  loadImage:loadRigBitmap,maxDecodedBytes:4*1024*1024,maxPendingBytes:2*1024*1024};
-const seatAssets=(()=>{
-  try { return seatedManifest?createCatRigRuntime(seatedManifest,seatAssetOptions):null; }
-  catch { return null; } // No optional animation is worth preventing the scene from drawing.
-})();
-const seatedLife=createSeatedLife({supports:(id,direction,action)=>
-  !!seatAssets?.frameCount({id,direction,action})});
+const rigPose=createRigPose({frameCount:request=>RIG_CLIP_FRAMES[request.action]??0,bridgeRest:true,natural:true});
 
 // One bounded small lighting buffer per supported ID, not per atlas or pose.
 const rigPaintBank = new Map();
@@ -395,7 +313,7 @@ function paintRig(id,sprite,light,day,visual,underCar){
   let bank=rigPaintBank.get(id);
   if(!bank){
     const canvas=document.createElement('canvas');
-    canvas.width=rigManifest.cell[0];canvas.height=rigManifest.cell[1];
+    canvas.width=192;canvas.height=150;
     const graded=document.createElement('canvas');
     graded.width=canvas.width;graded.height=canvas.height;
     bank={canvas,graded,paint:canvas.getContext('2d'),grade:graded.getContext('2d'),url:'',key:''};
@@ -409,10 +327,19 @@ function paintRig(id,sprite,light,day,visual,underCar){
   const brightness=quantizeTint(grade.brightness),
     saturation=quantizeTint(grade.saturation),
     contrast=quantizeTint(grade.contrast);
-  const key=[sprite.sx,sprite.sy,d,cool,warm,fill,brightness,saturation,contrast].join('/');
+  const key=[sprite.sx,sprite.sy,sprite.mirror,sprite.patch?.key,sprite.gesture?.key,d,cool,warm,fill,brightness,saturation,contrast].join('/');
   if(bank.url===sprite.url&&bank.key===key)return bank.graded;
   rigPaint.clearRect(0,0,w,h);
+  rigPaint.save();
+  if(sprite.mirror){rigPaint.translate(w,0);rigPaint.scale(-1,1);}
   rigPaint.drawImage(sprite.image,sprite.sx,sprite.sy,sprite.sw,sprite.sh,0,0,w,h);
+  const cellScale=w/sprite.sw;
+  for(const r of [sprite.patch,sprite.gesture])if(r){
+    const [px,py,pw,ph]=[r.x,r.y,r.w,r.h].map(v=>v*cellScale);
+    rigPaint.clearRect(px,py,pw,ph);
+    rigPaint.drawImage(r.bank,r.sx,r.sy,r.w,r.h,px,py,pw,ph);
+  }
+  rigPaint.restore();
   rigPaint.globalCompositeOperation='source-atop';
   const tint=rigPaint.createLinearGradient(d<0?w:0,h,d<0?0:w,0);
   tint.addColorStop(0,`rgba(35,55,90,${cool+Math.abs(d)*.55})`);
@@ -434,23 +361,51 @@ function paintRig(id,sprite,light,day,visual,underCar){
   return bank.graded;
 }
 
-const poses = { still: 8, stand: 8, sit: 9, sleep: 10, lie: 10, sniff: 11, crawl: 11, groom: 12, lick: 12, yawn: 8, crouch: 11, jump: 4, leap: 4, land: 11 };
+// Tight reaction strips retain the original sprite outside the ribs patch.
+const breathing=new Map();
+function breathFrame(id,pose,t){
+ const spec=respManifest[pose];
+ if(!spec)return null;
+ let bank=breathing.get(pose);
+ if(bank===undefined){
+  breathing.set(pose,null);
+  void image('./art/resp/'+pose+'.webp?v=39-legacy').then(asset=>{
+   if(asset.width===spec.w*spec.frames&&asset.height===spec.h*10){
+    breathing.set(pose,asset);if(paused)render();
+   }
+  }).catch(()=>{});
+  return null;
+ }
+ if(!bank)return null;
+ const f=breathingLevel(id,pose,t,spec.frames);
+ return {...spec,bank,frame:f,key:pose+':'+f,sx:f*spec.w,sy:(Number(id)-1)*spec.h,pose};
+}
+// Lazy local strips, separate from the 3D atlas and frozen LINE renderer.
+const quietGestures=createQuietGestures(),gestureBanks=new Map();
+const gesturesByIntent={rest:['blinkStand'],sit:['neck','blinkSit'],stand:['ear','tail'],
+  groom:['groom'],sniff:['sniff'],look:['look']};
+function warmGesture(kind){
+ const spec=gestureManifest[kind];
+ if(!gestureBanks.has(kind)){
+  gestureBanks.set(kind,null);
+  void image('./art/gesture/'+kind+'.webp?v=39-legacy').then(asset=>{
+   if(asset.width===spec.w*spec.frames&&asset.height===spec.h*10){
+    gestureBanks.set(kind,asset);if(paused)render();
+   }
+  }).catch(()=>{});
+ }
+}
+function gestureFrame(id,pulse){
+ if(!pulse)return null;
+ const {kind,level}=pulse,spec=gestureManifest[kind],bank=gestureBanks.get(kind);
+ return bank?{...spec,bank,sx:(level-1)*spec.w,sy:(Number(id)-1)*spec.h,
+   key:kind+':'+level}:null;
+}
 function drawCat(cat, light, geom) {
+  if(!sprites)return;
   const id = cat.sprite;
   const {x,y,shadowY,size,atlasWidth} = geom;
-  const walk = cat.action === 'walk' || cat.action === 'trot';
   const crawl = cat.action === 'crawl';
-  const grooming = cat.action === 'groom' && elapsed % 3.7 < 2.8;
-  const walkFrame = (cat.spatial || cat.traveling) ? Math.min(7, Math.floor((cat.gaitPhase || 0) * 8)) : Math.floor(elapsed*8.6) % 8;
-  const lifeFrame = Number.isInteger(cat.lifeFrame) && cat.lifeFrame >= 8 && cat.lifeFrame <= 12 ? cat.lifeFrame : null;
-  const angleRow = directionalAtlas ? directionGroups.indexOf(cat.bodyDirection) : -1;
-  const artFacing = angleRow < 0 ? cat.facing : 1;
-  const glanceFrame = angleRow >= 0 && !walk && cat.glance ? (cat.glance < 0 ? 13 : 14) : null;
-  const frame = walk ? walkFrame : glanceFrame ?? lifeFrame ?? (grooming ? poses.groom :
-    cat.action === 'groom' ? poses.sit : cat.action === 'lick' ? poses.lick :
-    cat.action === 'look' ? poses.still : cat.action === 'stretch' ? poses.sniff : (poses[cat.action] ?? poses.still));
-  const bob = cat.bob || 0;
-  const height = size*(crawl ? 83 : 100) + bob;
   const illumination = catLighting(x, y, light, report);
   if (cat.occlusion === 'under-car') {
     illumination.exposure *= clamp(cat.exposureScale ?? .68, .46, 1);
@@ -486,79 +441,38 @@ function drawCat(cat, light, geom) {
   ctx.restore();
   ctx.restore();
 
-  const request=hasRig(cat.id)?rigPose.sample(cat,x,y,elapsed*1000,size):null;
-  const baseSprite=request?rigAssets.getFrame(request):null;
-  const seated=seatAssets&&seatedLife.sample({id:cat.id,direction:request?.direction,
-    t:elapsed*1000,x,y,night:light.day<.3,rain,eligible:mayMoveWhileSeated(cat,request,baseSprite,{paused,rain})},
-    seatAssets.getFrame);
-  const sprite=seated||baseSprite;
-  // Start only the immediate constrained next pose. All other banks remain
-  // demand-loaded, and holding a pose never changes the cat's location.
-  if(request){
-    const upcoming=cat.shelterPhase==='settle'?'crawl':
-      cat.perchPhase?.startsWith('crouch')?'jump':
-      cat.airborne?'land':null;
-    if(upcoming)void rigAssets.prefetch({id:cat.id,action:upcoming,direction:request.direction});
+  const request=rigPose.sample(cat,x,y,elapsed*1000,size);
+  const a=request?.action??cat.action;
+  const gait=a==='walk'||a==='trot';
+  const f=gait?Math.floor(((request?.phase??cat.gaitPhase??0)%1+1)%1*8):
+    a==='sit'?9:a==='groom'?12:['lie','loaf','sleep','settle'].includes(a)?10:
+    ['sniff','crawl','crouch','land'].includes(a)?11:8;
+  const byAngle=cat.bodyDirection?.endsWith('left')?true:cat.bodyDirection?.endsWith('right')?false:cat.facing<0;
+  const stable=quietEligible(cat,{legacyQuiet:true,reduced:motion.matches});
+  const rest=breathingPose(a);
+  const breath=stable&&rest?breathFrame(cat.id,rest,elapsed):null;
+  const readable=52/128*atlasWidth*.84*(sceneCSSWidth/W)>=15;
+  const intent=quietIntent(a,cat.action);
+  if(stable&&intent)for(const kind of gesturesByIntent[intent]){
+    if(readable||!kind.startsWith('blink'))warmGesture(kind);
   }
-  if(sprite){
-    ctx.save();
-    ctx.translate(x,y);
-    ctx.imageSmoothingEnabled=true;
-    ctx.imageSmoothingQuality='high';
-    const rigFrame=paintRig(cat.id,sprite,illumination,light.day,light.visual,cat.occlusion==='under-car');
-    ctx.globalAlpha *= alpha;
-    ctx.filter='none';
-    const ax=rigFrame.width/2, ay=rigGroundAnchorY(seated ? 'sit' : sprite.action);
-    const k=atlasWidth/rigFrame.width;
-    ctx.drawImage(rigFrame,-ax*k,-ay*k,rigFrame.width*k,rigFrame.height*k);
-    ctx.restore();
-    return;
-  }
-  ctx.save();
-  ctx.translate(Math.round(x),Math.round(y+bob));
-  ctx.scale(artFacing,1);
-  if (cat.action === 'jump' || cat.action === 'leap') ctx.scale(1.035, .98);
-  if (cat.action === 'crouch' || cat.action === 'land') ctx.scale(1.03, .93);
-  const paw = cat.life ? clamp(cat.pawLift ?? 0, 0, 1) : 0;
-  // New glance art changes the head, not the posture or position of the body.
-  ctx.transform(1,angleRow < 0 ? (cat.head || 0)+paw*.012 : paw*.009,angleRow < 0 ? cat.tail || 0 : 0,1+(cat.breath || 0)+(angleRow < 0 ? cat.ear || 0 : 0),0,0);
-  if (cat.life) {
-    if (cat.bodyRoll) ctx.rotate(clamp(cat.bodyRoll,-.09,.09));
-    ctx.scale(clamp(cat.bodyScaleX ?? 1, .91, 1.10),
-      clamp((cat.bodyScaleY ?? 1) - clamp(cat.legTuck ?? 0, 0, 1)*.018, .88, 1.10));
-  }
-  if (cat.action === 'stretch') ctx.scale(1.07,.96);
-  if (cat.action === 'yawn') ctx.scale(1.025,.97);
-  ctx.imageSmoothingEnabled = false;
-  const filter = lightFilter(illumination);
-  const dense = visualLayout.cats.length > 3;
-  const lit = dense ? bufferedCatFrame(id, frame, artFacing, illumination, filter, angleRow) : null;
-  if (!lit) {
-    paintCatFrame(id, frame, artFacing, illumination, angleRow);
-    ctx.filter = filter;
-  }
-  ctx.globalAlpha *= alpha;
-  ctx.drawImage(lit || catFrame,-64*size,-height+2,128*size,height);
-  const yawning = cat.action === 'yawn' || cat.lifePhase === 'wake-yawn';
-  const mouth = yawning ? clamp(cat.jawOpen ?? 1) :
-    cat.life && cat.lifeFrame === 12 ? clamp(cat.tongue ?? 0) : 0;
-  const muzzle = angleRow < 0 ? null : ({
-    front:[64,42], 'front-right':[93,40], 'front-left':[35,40], left:[24,34], right:[104,34],
-  })[cat.bodyDirection];
-  if (mouth > .12 && (angleRow < 0 || (yawning && muzzle))) {
-    ctx.fillStyle = yawning ? `rgba(66,28,32,${.83*mouth})` : `rgba(157,89,86,${.72*mouth})`;
-    ctx.beginPath();
-    const mx=muzzle ? (muzzle[0]-64)*size : (yawning ? 49 : 37)*size;
-    const my=muzzle ? (muzzle[1]/100-1)*height+2 : (yawning ? -74 : -42)*size+2;
-    ctx.ellipse(mx,my,1.8*size,(.8 + 2*mouth)*size,0,0,TAU);
-    ctx.fill();
-  }
-  ctx.restore();
+  const pulse=quietGestures.sample({id:cat.id,intent,t:elapsed,
+    dir:byAngle,x:cat.x,y:cat.y,readable,enabled:stable});
+  const gesture=gestureFrame(cat.id,pulse);
+  const oldFrame=paintRig(cat.id,{image:sprites,url:sprites.src,sx:f*128,sy:id*100,
+    sw:128,sh:100,mirror:byAngle,patch:breath?.frame?breath:null,gesture},
+    illumination,light.day,light.visual,cat.occlusion==='under-car');
+  // One isotropic 2D art registration per cat, not per pose; preserve metric depth and floor contact.
+  const ratio=.84;
+  const k=atlasWidth/192*ratio;
+  ctx.save();ctx.translate(x,y);ctx.globalAlpha*=alpha;
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.drawImage(oldFrame,-96*k,-146*k,192*k,150*k);ctx.restore();
 }
 
 function drawVisibleCats(light) {
   if (positions.expiresAt <= Date.now()) {
-    seatedLife.clear();
+    quietGestures.clear();
     if (positions.status === 'available') {
       positions = { ...positions, status: 'unavailable', cats: [] };
       setCatStatus(positions);
@@ -605,7 +519,7 @@ function drawVisibleCats(light) {
   const posedCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, night, blockedIds });
   const visualCats = bodyFacing.sample(posedCats, visualTime, { reducedMotion: paused });
   lastVisualCats = visualCats;
-  if(seatAssets)seatedLife.prune(new Set(visualCats.filter(cat=>!cat.concealed).map(cat=>cat.id)));
+  quietGestures.prune(new Set(visualCats.filter(cat=>!cat.concealed).map(cat=>cat.id)));
   writeVisibility(visibilityCounts(positions, visualCats));
   const drawn = [...visualCats.filter(cat => !cat.concealed), ...cosmeticExits.sample(visualTime, paused)]
     .map(cat => ({cat,geom:metricCatGeometry(cat)}))
@@ -701,7 +615,6 @@ async function updatePositions() {
     positions = next;
     setCatStatus(positions);
     ensureExpandedAtlas(positions);
-    ensureDirectionalAtlas(positions);
   } catch {
     positions = { status: 'error', expiresAt: 0, stateAt: null, cats: [] };
     setCatStatus(positions);
@@ -865,14 +778,13 @@ async function start() {
   motion.addEventListener('change', event => {
     paused = event.matches;
     if (paused) { spatialTravel.clear(); spatialShelter.clear(); spatialPerch.clear();
-      spatialCrowd.clear(); spatialLife.clear(); cosmeticExits.clear(); seatedLife.clear(); seatAssets?.clear(); }
+      spatialCrowd.clear(); spatialLife.clear(); cosmeticExits.clear(); quietGestures.clear(); }
     resume();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stop();
-      seatedLife.clear();
-      seatAssets?.clear();
+      quietGestures.clear();
     }
     else {
       updateClock();

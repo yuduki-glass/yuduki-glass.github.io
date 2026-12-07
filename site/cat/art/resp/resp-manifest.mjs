@@ -1,0 +1,1 @@
+export default {"stand":{"x":28,"y":26,"w":54,"h":56,"frames":7,"bytes":247850,"up":2.45},"sit":{"x":28,"y":40,"w":52,"h":52,"frames":7,"bytes":237942,"up":2.4},"sleep":{"x":18,"y":36,"w":58,"h":56,"frames":7,"bytes":245160,"up":2.3}};

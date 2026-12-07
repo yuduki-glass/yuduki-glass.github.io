@@ -7,7 +7,7 @@ import { rigGroundAnchorY } from './metric-rig.mjs?v=33-metric';
 import rigManifest from './rig-manifest.mjs?v=34-grounded';
 import {createCatRigRuntime,loadRigBitmap} from './cat-rig-runtime.mjs?v=31-bitmap';
 import {createRigPose} from './rig-pose.mjs?v=35-quiet';
-import { sceneLighting, prepareLights, catLighting } from './lighting.js?v=32';
+import { sceneLighting, prepareLights, catLighting, rigCoatGrade } from './lighting.js?v=38-coat';
 import { createCloudSheet, makeDiffusePlate, skyPalette } from './weather-visual.js?v=32';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=36-rain';
@@ -391,10 +391,7 @@ const seatedLife=createSeatedLife({supports:(id,direction,action)=>
 // One bounded small lighting buffer per supported ID, not per atlas or pose.
 const rigPaintBank = new Map();
 const quantizeTint = value => Math.round(value*128)/128;
-function paintRig(id,sprite,light,day){
-  // The neutral 3D sprite already contains form shading. Use the legacy
-  // scene's light comparatively: a clear day in open ground is near 1,
-  // shade/rain still attenuate it, and night is not daylight-normalized.
+function paintRig(id,sprite,light,day,visual,underCar){
   let bank=rigPaintBank.get(id);
   if(!bank){
     const canvas=document.createElement('canvas');
@@ -408,10 +405,10 @@ function paintRig(id,sprite,light,day){
   const w=buffer.width,h=buffer.height;
   const d=quantizeTint(light.directional),cool=quantizeTint(light.cool),
     warm=quantizeTint(light.warm),fill=quantizeTint(light.skyFill);
-  const relativeExposure=light.exposure/mix(1.12,.83,day);
-  const brightness=quantizeTint(relativeExposure),
-    saturation=quantizeTint(light.saturation+day*.08),
-    contrast=quantizeTint(light.contrast);
+  const grade=rigCoatGrade(light,day,visual,underCar);
+  const brightness=quantizeTint(grade.brightness),
+    saturation=quantizeTint(grade.saturation),
+    contrast=quantizeTint(grade.contrast);
   const key=[sprite.sx,sprite.sy,d,cool,warm,fill,brightness,saturation,contrast].join('/');
   if(bank.url===sprite.url&&bank.key===key)return bank.graded;
   rigPaint.clearRect(0,0,w,h);
@@ -508,7 +505,7 @@ function drawCat(cat, light, geom) {
     ctx.translate(x,y);
     ctx.imageSmoothingEnabled=true;
     ctx.imageSmoothingQuality='high';
-    const rigFrame=paintRig(cat.id,sprite,illumination,light.day);
+    const rigFrame=paintRig(cat.id,sprite,illumination,light.day,light.visual,cat.occlusion==='under-car');
     ctx.globalAlpha *= alpha;
     ctx.filter='none';
     const ax=rigFrame.width/2, ay=rigGroundAnchorY(seated ? 'sit' : sprite.action);

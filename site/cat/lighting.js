@@ -167,9 +167,25 @@ export function catLighting(x, y, light, weather) {
     cool: light.night*(1-.8*local)*.24+diffuse*.045,
     warm: twilight*.27+local*.37,
     skyFill,
+    skyAccess: 1-.57*shade,
     directional,
     shadowFrom: light.lightFrom*sun*light.lowSun*15 + localDirection*9,
     cast: sun*.16 + local*.10,
     contact: .25-.08*diffuse,
+  };
+}
+
+// The 3D sprites already contain directional and occlusion shading. The broad
+// daylight from a cloudy sky still reaches exposed fur, even when the warm
+// sunset band or direct sunlight is weak. Do not apply it to deep night.
+export function rigCoatGrade(light,day,visual,underCar=false) {
+  const baseExposure=light.exposure/(1.12+(.83-1.12)*day);
+  const baselineSaturation=light.saturation+day*.08;
+  const openSky=light.skyAccess??1;
+  const broadSky=visual.diffuse*fade(.07,.42,day)*openSky*(underCar?.32:1);
+  return {
+    brightness:baseExposure+broadSky*(.05+.19*(1-day)),
+    saturation:Math.min(1,baselineSaturation+broadSky*(.045+.24*(1-day))),
+    contrast:light.contrast,
   };
 }

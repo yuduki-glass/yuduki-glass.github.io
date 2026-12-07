@@ -1,3 +1,4 @@
+import { residentRhythm } from './resident-rhythm.mjs?v=35-quiet';
 // Quiet, browser-only posture choreography for stationary observed cats.
 // It does not alter the snapshot, location, route, or any observed behavior.
 const TAU=2*Math.PI;
@@ -54,21 +55,26 @@ const QUIET_BOUNDS=Object.freeze({
   curl:[300,1100],sleep:[900,3450],
 });
 
-function plan(id, quiet, night, rain){
-  const roll=seeded(id), stages=[];
+function plan(id, quiet, night, rain, natural){
+  const roll=seeded(id), stages=[], style=natural&&quiet?residentRhythm(id,night,rain):null;
   let duration=0;
   const add=([phase,minimum,maximum])=>{
     const bounds=quiet && QUIET_BOUNDS[phase];
     if(bounds) [minimum,maximum]=bounds;
     const bias=quiet && phase==='sleep' ? Math.min(.99,roll()*.80+(night?.12:0)+rain*.06) : roll();
-    const ms=(minimum+bias*(maximum-minimum))*1000;
+    const quietHold=heldRest.has(phase)||phase==='sit';
+    const ms=(minimum+bias*(maximum-minimum))*1000*(quietHold?(style?.rest??1):1);
     stages.push({phase,start:duration,end:duration+ms,variant:roll()});duration+=ms;
   };
   if(quiet) {
     // Each resident starts settled; deterministic offsets stagger the first wake.
     const first=['sit','loaf','lie','sleep'][Number(id)%4];
     add([first,0,0]);
-    if(first==='sleep')for(const row of ROUTINES.rest.slice(7,11))add(row);
+    if(first==='sleep')for(const row of ROUTINES.rest.slice(7,11)){
+      if(style&&row[0]==='wake-yawn'&&roll()>style.yawn)continue;
+      if(style&&row[0]==='wake-stretch'&&roll()>style.stretch)continue;
+      add(row);
+    }
   }
   for(let round=0;round<3;round++){
     const selection=['observe','wash','stretch'];
@@ -79,7 +85,19 @@ function plan(id, quiet, night, rain){
     // Scatter the long bout among the other routines; neighbours must not
     // all settle from the same order even when the view opens together.
     selection.splice((Number(id)*3+round)%4,0,'rest');
-    for(const key of selection)for(const row of ROUTINES[key])add(row);
+    for(const key of selection){
+      if(!style){ for(const row of ROUTINES[key])add(row); continue; }
+      // No fixed triple of tricks at every stop. Return to quiet holds
+      // rather than fill the absent gesture with a second movement.
+      if(key==='wash'&&roll()>style.wash){add(['sit',120,650]);continue;}
+      if(key==='stretch'&&roll()>style.stretch){add(['stand',25,170]);continue;}
+      for(const row of ROUTINES[key]){
+        if((row[0]==='look'&&roll()>style.look)||
+          ((row[0]==='yawn'||row[0]==='wake-yawn')&&roll()>style.yawn)||
+          (row[0]==='wake-stretch'&&roll()>style.stretch))continue;
+        add(row);
+      }
+    }
   }
   const tempo=quiet ? 1 : .82+roll()*.36;
   return {stages,duration,tempo,entryPause:PAUSE_MS+roll()*610};
@@ -248,7 +266,7 @@ function eligible(cat){
     !cat.airborne && !cat.onWall && !cat.occlusion;
 }
 
-export function createSpatialLife({quiet=false}={}){
+export function createSpatialLife({quiet=false,natural=false}={}){
   const actors=new Map();
   let time=0;
   return {
@@ -271,7 +289,7 @@ export function createSpatialLife({quiet=false}={}){
         }
         if(!actor){
           if(!allow)return cat;
-          actor={...plan(id,quiet,night,wet),age:0,lastTime:time,freeSince:time,wasFree:false,
+          actor={...plan(id,quiet,night,wet,natural),age:0,lastTime:time,freeSince:time,wasFree:false,
             zone:cat.zone,source:cat.sourceAction,variant:Number(id)*.091};
           actors.set(id,actor);
         }

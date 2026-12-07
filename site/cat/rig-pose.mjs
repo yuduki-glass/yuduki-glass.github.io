@@ -1,3 +1,4 @@
+import { residentRhythm } from './resident-rhythm.mjs?v=35-quiet';
 /** Canvas-only gait/pose selector, independent of observed state and route sampling. */
 const radians=Object.freeze({right:Math.PI/2,left:Math.PI/2,
   'front-right':Math.PI/4,'front-left':Math.PI/4,'back-right':Math.PI/4,'back-left':Math.PI/4,front:0,back:0});
@@ -72,13 +73,22 @@ function liveIntent(cat,ignoreDeparture=false){
 
 export function clipFor(cat){return liveIntent(cat)?.clip??null;}
 
-function samplePhase(cat,intent,age){
+function samplePhase(cat,intent,age,natural){
   const {clip,mode}=intent;
   const progress=unit(cat.lifeProgress)??unit(cat.rhythmProgress);
   if(clip==='jump')return unit(cat.perchProgress)??unit(cat.jumpProgress)??.5;
-  if(clip==='sleep')return mode==='curl'?0:unit(cat.sleepProgress)??wrap(age/3310);
+  if(clip==='sleep')return mode==='curl'?0:unit(cat.sleepProgress)??wrap(age/(natural?3020+Number(cat.id)*67:3310));
   if(clip==='groom'){
     const explicitly=unit(cat.groomProgress);
+    if(natural&&explicitly===undefined){
+      const {beat,burst,pause}=residentRhythm(cat.id);
+      const sec=age/1000;
+      const envelope=(beat*burst+pause)/(2*Math.PI);
+      // Pace varies through short bouts without holding a lifted paw still,
+      // blending two pose images, or resetting the phase mid-stroke.
+      return wrap((sec-.37*envelope*Math.sin(sec/envelope) +
+        .058*Math.sin(sec*.74))/beat);
+    }
     return explicitly!==undefined?wrap(explicitly):
       progress!==undefined?wrap(progress*(mode==='forepaw-lick'?2:3)):wrap(age/1310);
   }
@@ -118,7 +128,7 @@ function clipChoices(intent,p){
 // verified available clip for this exact rendition can be chosen. Missing bank
 // fallback is a safe matching silhouette where one exists, never a stand for
 // a jump or crawl in a constrained silhouette.
-export function createRigPose({frameCount,bridgeRest=false}={}){
+export function createRigPose({frameCount,bridgeRest=false,natural=false}={}){
   const actors=new Map();
   const count=typeof frameCount==='function'? frameCount:({action})=>RIG_CLIP_FRAMES[action]??0;
   return {
@@ -145,7 +155,7 @@ export function createRigPose({frameCount,bridgeRest=false}={}){
       const bridgeNow=directBridge&&age<directSettleMs;
       const visualIntent=bridgeNow?{clip:'settle',mode:'settle'}:intent;
       if(bridgeNow)direction=directBridge;
-      let phase=bridgeNow?age/directSettleMs:samplePhase(cat,intent,age);
+      let phase=bridgeNow?age/directSettleMs:samplePhase(cat,intent,age,natural);
       if(gait.has(intent.clip)){
         phase=old&&gait.has(old.intent)?old.phase:
           wrap(Number.isFinite(cat.gaitPhase)?cat.gaitPhase:0);

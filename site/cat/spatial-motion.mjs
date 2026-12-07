@@ -1,3 +1,4 @@
+import { residentRhythm } from './resident-rhythm.mjs?v=35-quiet';
 // Cosmetic motion inside surveyed public areas. No feed changes, history, or I/O.
 const WORLD = Object.freeze({ width: 1672, height: 941 });
 const TAU = 2 * Math.PI;
@@ -90,10 +91,11 @@ function normalizeRoute(route, cat) {
   return points;
 }
 
-function program(points, cat, random, quiet, night, rain, neighborhood=false) {
+function program(points, cat, random, quiet, night, rain, neighborhood=false,natural=false) {
   const schedule = [];
   let time = 0, cycles = 0, facing = cat.facing === 1 ? 1 : -1;
-  const speed = 32 + random() * 13; // scene pixels per second at nominal depth
+  const style=quiet&&neighborhood&&natural?residentRhythm(cat.id,night,rain):null;
+  const speed = (32 + random() * 13)*(style?.pace??1); // scene pixels per second at nominal depth
   const phaseOffset = random();
   const add = (duration, stage) => {
     schedule.push({ ...stage, start: time, end: time + duration });
@@ -106,8 +108,10 @@ function program(points, cat, random, quiet, night, rain, neighborhood=false) {
   if (quiet) hold(sleeper ? 900 + random() * 1800 : 120 + random() * 780,
     points[0], sleeper ? 'sleep' : 'sit');
   if (quiet && sleeper) {
-    hold(2.7, points[0], 'wake');hold(2, points[0], 'wake-yawn');
-    hold(2.6, points[0], 'wake-stretch');hold(2, points[0], 'rise');
+    hold(2.7, points[0], 'wake');
+    if(!style||random()<style.yawn)hold(style?2+random()*.5:2, points[0], 'wake-yawn');
+    if(!style||random()<style.stretch)hold(2.6, points[0], 'wake-stretch');
+    hold(2, points[0], 'rise');
   }
   if(neighborhood) hold(20+random()*65,points[0],'look');
   else if(!quiet || !sleeper) add(.9 + random() * 1.8, { location: points[0], action: 'look', facing, cycles });
@@ -117,18 +121,19 @@ function program(points, cat, random, quiet, night, rain, neighborhood=false) {
     if (Math.abs(dx) > .003) facing = Math.sign(dx);
     const distance = Math.hypot(dx * WORLD.width, (target.y - location.y) * WORLD.height);
     const depthScale = .52 + .55 * clamp(((location.y + target.y) / 2 - .59) / .29, 0, 1);
-    const duration = clamp(distance / (speed * (.65 + .4 * depthScale)), 1.05, 8);
+    const legTempo=style ? .88+.22*random() : 1;
+    const duration = clamp(distance / (speed * (.65 + .4 * depthScale)*legTempo), 1.05, 8);
     const segmentCycles = distance / (49 * depthScale);
     add(duration, { location, target, action: 'walk', facing, cycles, segmentCycles });
     cycles += segmentCycles;
     if (quiet) {
       if (i === points.length - 1) {
         if(neighborhood) hold(20+random()*30,target,'look');
-        if (random() < .65) {
+        if (random() < (style?.wash??.65)) {
           hold(10 + random()*8, target, 'forepaw-lick');
           hold(13 + random()*15, target, 'face-wash');
           hold(30 + random()*115, target, 'groom');
-          hold(120 + random()*480, target, 'sit');
+          hold((120 + random()*480)*(style?.rest??1), target, 'sit');
         }
         hold(20 + random() * 100, target, 'look');
       } else if (i === Math.floor(points.length/2)-(neighborhood ? 1 : 0)) {
@@ -139,7 +144,7 @@ function program(points, cat, random, quiet, night, rain, neighborhood=false) {
       } else {
         // A continuous outing can contain several adjacent legs.
         const pause=5+random()*20;
-        if(!neighborhood || i%2===0)hold(pause,target,'look');
+        if(!neighborhood || i%2===0)hold(pause,target,style&&random()>style.look?'stand':'look');
       }
     } else if (i === points.length - 1) {
       const posture = random() < .58 ? 'sit' : 'sleep';
@@ -178,7 +183,7 @@ function evaluate(actor, nowMs, cat) {
   };
 }
 
-export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false, neighborhood = false } = {}) {
+export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false, neighborhood = false, natural=false } = {}) {
   const actors = new Map(), seen = new Set();
   let time = 0;
   return {
@@ -209,12 +214,12 @@ export function createSpatialMotion({ getRoutes = stageOneRoutes, quiet = false,
           const preferred = neighborhood ? (Number(key)+Math.floor(random()*choices.length)) % choices.length :
             Math.floor(random() * choices.length);
           const selected=choices[Number.isInteger(preferred)?preferred:0];
-          const itinerary=program(selected,cat,random,quiet,night,rain,neighborhood);
+          const itinerary=program(selected,cat,random,quiet,night,rain,neighborhood,natural);
           if(neighborhood&&choices.length>1){
             // Return to a favored route, but not every time: each alternative
             // is itself a surveyed, grounded path with a full rest interval.
             for(const route of [selected,...choices.filter(r=>r!==selected)]){
-              const leg=program(route,cat,random,quiet,night,rain,true);
+              const leg=program(route,cat,random,quiet,night,rain,true,natural);
               for(const st of leg.schedule)itinerary.schedule.push({...st,start:st.start+itinerary.time,
                 end:st.end+itinerary.time,cycles:st.cycles+itinerary.cycles});
               itinerary.time+=leg.time;itinerary.cycles+=leg.cycles;

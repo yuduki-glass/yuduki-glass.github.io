@@ -103,7 +103,8 @@ const catMotion = createCatMotion({ quiet:true });
 const bodyFacing = createBodyFacing();
 const spatialMotion = createSpatialMotion({ getRoutes: neighborhoodRoutes, quiet:true, neighborhood:true,natural:true });
 const spatialTravel = createSpatialTravel({ getLocalRoutes:neighborhoodRoutes });
-const spatialShelter = createSpatialShelter({ quiet:true });
+// Rain shelter is a committed social location, not a renderer-initiated vignette.
+const spatialShelter = createSpatialShelter({ quiet:true, mayStart:()=>false });
 const spatialPerch = createSpatialPerch({ quiet:true, neighborhood:true });
 const spatialLife = createSpatialLife({ quiet:true,natural:true });
 const spatialCrowd = createCrowdMotion({ quiet:true, mayStart:id=>spatialLife.mayMove(id) });

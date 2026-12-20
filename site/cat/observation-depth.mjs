@@ -5,16 +5,15 @@ import respManifest from './art/resp/resp-manifest.mjs?v=39-legacy';
 import gestureManifest from './art/gesture/gesture-manifest.mjs?v=39-legacy';
 import {createQuietGestures,quietIntent,quietEligible} from './quiet-gestures.mjs?v=39-legacy';
 import {breathingLevel,breathingPose} from './breath-cycle.mjs?v=39-legacy';
-import {createRainScene,makeRainReflectionPatch,wetReflection} from './rain-scene.mjs?v=1';
+import {createPuddleRipples} from './ripples.mjs?v=36-rain';
 import { prepareFoliageMotion, refreshFoliageMotion, drawFoliageMotion } from './foliage.mjs?v=34-natural';
 import { metricCatGeometry } from './metric-size.mjs?v=33-metric';
 import {createRigPose,RIG_CLIP_FRAMES} from './rig-pose.mjs?v=35-quiet';
 import { sceneLighting, prepareLights, catLighting, rigCoatGrade } from './lighting.js?v=38-coat';
-import { createCloudSheet, makeDiffusePlate } from './weather-visual.js?v=32';
+import { createCloudSheet, makeDiffusePlate, skyPalette } from './weather-visual.js?v=32';
 import { matteRoadTop, prepareMatteRoad, roadMoisture } from './puddles.js?v=2';
 import { createCloudLayer, seasonFor } from './seasons.js?v=36-rain';
-import { readVisibleCats, pollInterval } from './positions.js?v=6-action-pose';
-import { paintActionPose } from './web-action-pose.mjs?v=1';
+import { readVisibleCats, pollInterval } from './positions.js?v=5';
 import { createCatHint } from './cat-hint.js?v=1';
 import { createCatMotion } from './cat-motion.js?v=28';
 import { createSpatialMotion, neighborhoodRoutes } from './spatial-motion-depth.mjs?v=41-web-depth';
@@ -99,7 +98,7 @@ const readWeather = createWeatherReader();
 let nowInJapan;
 let rain = 0;
 let roadWetness=0;
-const paintRainScene=createRainScene();
+const puddleRipples=createPuddleRipples();
 let paused = motion.matches;
 let currentLight;
 const clouds = createCloudLayer();
@@ -164,14 +163,14 @@ function paintRainRoad(light, wetness) {
   if (light.visual.diffuse > .05) {
     plate.globalCompositeOperation = 'color';
     plate.globalAlpha = wetness*light.visual.diffuse*.73;
-    plate.fillStyle = `rgb(${wetReflection(light).join(',')})`;
+    plate.fillStyle = `rgb(${skyPalette(light,light.visual,.64,0).join(',')})`;
     plate.fillRect(0,565,W,H-565);
     plate.globalCompositeOperation = 'source-over';
   }
   plate.globalAlpha = wetness;
   const sheen = plate.createLinearGradient(0,565,0,H);
   const daylight = 1-light.night*.64;
-  const reflected = wetReflection(light).join(',');
+  const reflected = skyPalette(light,light.visual,.64,0).join(',');
   sheen.addColorStop(0,`rgba(${reflected},.14)`);
   sheen.addColorStop(.40,`rgba(${reflected},${.37*daylight})`);
   sheen.addColorStop(.77,`rgba(${reflected},${.22*daylight})`);
@@ -186,9 +185,9 @@ function paintRainRoad(light, wetness) {
     const x = 1190 + (((i*311)%997)/997-.72)*(75+depth*1100);
     const width = 3 + depth*(8+(i*47)%56);
     const glint = plate.createLinearGradient(x-width,0,x+width,0);
-    glint.addColorStop(0,`rgba(${reflected},0)`);
-    glint.addColorStop(.47,`rgba(${reflected},${(.12+depth*.18)*daylight})`);
-    glint.addColorStop(1,`rgba(${reflected},0)`);
+    glint.addColorStop(0,'rgba(171,195,215,0)');
+    glint.addColorStop(.47,`rgba(196,218,234,${(.15+depth*.22)*daylight})`);
+    glint.addColorStop(1,'rgba(171,195,215,0)');
     plate.fillStyle = glint;
     plate.fillRect(x-width,y,width*2,1+Math.floor(depth*2));
   }
@@ -234,12 +233,6 @@ function composePlate(light) {
   const wetness = roadWetness=Math.max(roadMoisture(report), snow.melt);
   const gloss = smooth(wetness);
   const { flowers, byBand, lightPatches, matteRoad } = scenery;
-  const softenGlints = light.visual.diffuse > .22 && snow.phase !== 'snow' && (snow.depthCm ?? 0) < .001;
-  if (softenGlints && light.day > .005) {
-    const [image,y] = byBand(1);
-    scenery.glazingReflection ??= makeRainReflectionPatch(image,y,W,H,'glass');
-    scenery.roadReflection ??= makeRainReflectionPatch(image,y,W,H,'road');
-  }
   for (const [band, alpha] of [[2,1],[1,light.day],[0,light.dusk*.48]]) {
     if (alpha < .001) continue;
     const [image, y] = byBand(band);
@@ -260,13 +253,6 @@ function composePlate(light) {
     plate.globalAlpha = alpha*(1-gloss*.92);
     plate.drawImage(matteRoad[band],0,matteRoadTop);
     plate.restore();
-    if (band === 1 && softenGlints) for (const [patch, strength] of [
-      [scenery.glazingReflection,.79],[scenery.roadReflection,.96*gloss],
-    ]) {
-      if (!patch) continue;
-      plate.globalAlpha = alpha*light.visual.diffuse*strength;
-      plate.drawImage(patch.image,patch.left,patch.top,patch.width,patch.height);
-    }
     const patches = band === 0 ? lightPatches[0] : band === 2 ? lightPatches[1] : [];
     patches.forEach(({ patch, left, top }, index) => {
       plate.globalAlpha = alpha*(1-light.sources[index]);
@@ -425,20 +411,13 @@ function drawCat(cat, light, geom) {
   if(!sprites)return;
   const id = cat.sprite;
   const {x,y,shadowY,size,atlasWidth} = geom;
+  const crawl = cat.action === 'crawl';
   const illumination = catLighting(x, y, light, report);
   if (cat.occlusion === 'under-car') {
     illumination.exposure *= clamp(cat.exposureScale ?? .68, .46, 1);
     illumination.skyFill *= .38;
   }
-  // Keep a confirmed cat opaque; actual foreground masks and the deliberately
-  // short cosmetic departure still retain their original visibility rules.
-  const wetFur = light.visual.liquid && cat.layer === 'street' && !cat.occlusion
-    ? rainTarget()*clamp(((illumination.skyAccess??1)-.72)/.28) : 0;
-  illumination.exposure *= 1-.045*wetFur;
-  illumination.saturation *= 1-.08*wetFur;
-  const request=rigPose.sample(cat,x,y,elapsed*1000,size);
-  const a=request?.action??cat.action;
-  const low = ['lie','loaf','sleep','settle','crawl'].includes(a);
+  const alpha = crawl ? .83 : 1;
 
   ctx.save();
   ctx.translate(geom.shadowX, shadowY);
@@ -459,17 +438,17 @@ function drawCat(cat, light, geom) {
     ctx.restore();
   }
   ctx.save();
-  ctx.scale(low ? 1 : .79,.105+soft*.025);
-  const r = low ? 37 : 32;
-  const contact=ctx.createRadialGradient(0,0,r*(.79-.29*soft),0,0,r);
-  contact.addColorStop(0,`rgba(12,15,22,${(illumination.contact+.055+.066*wetFur)*shadowWeight})`);
-  contact.addColorStop(.65,`rgba(12,15,22,${(.09+.025*wetFur)*shadowWeight})`);
+  ctx.scale(1,.108+soft*.025);
+  const contact=ctx.createRadialGradient(0,0,37*(.77-.45*soft),0,0,37);
+  contact.addColorStop(0,`rgba(12,15,22,${illumination.contact * shadowWeight})`);
   contact.addColorStop(1,'rgba(12,15,22,0)');
   ctx.fillStyle=contact;
-  ctx.fillRect(-r,-r,r*2,r*2);
+  ctx.fillRect(-37,-37,74,74);
   ctx.restore();
   ctx.restore();
 
+  const request=rigPose.sample(cat,x,y,elapsed*1000,size);
+  const a=request?.action??cat.action;
   const gait=a==='walk'||a==='trot';
   const f=gait?Math.floor(((request?.phase??cat.gaitPhase??0)%1+1)%1*8):
     a==='sit'?9:a==='groom'?12:['lie','loaf','sleep','settle'].includes(a)?10:
@@ -492,7 +471,7 @@ function drawCat(cat, light, geom) {
   // One isotropic 2D art registration per cat, not per pose; preserve metric depth and floor contact.
   const ratio=.84;
   const k=atlasWidth/192*ratio;
-  ctx.save();ctx.translate(x,y);
+  ctx.save();ctx.translate(x,y);ctx.globalAlpha*=alpha;
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   ctx.drawImage(oldFrame,-96*k,-146*k,192*k,150*k);ctx.restore();
 }
@@ -544,8 +523,7 @@ function drawVisibleCats(light) {
   const uncrowded = spatialCrowd.sample(perched, visualTime, { baseCats, reducedMotion: paused, blockedIds });
   for (const cat of uncrowded) if (cat.crowdMoving || cat.crowdCompleted) blockedIds.add(cat.id);
   const posedCats = spatialLife.sample(uncrowded, visualTime, { reducedMotion: paused, rain, night, blockedIds });
-  const actionPosedCats = posedCats.map(cat => paintActionPose(cat, visualTime, paused));
-  const visualCats = bodyFacing.sample(actionPosedCats, visualTime, { reducedMotion: paused });
+  const visualCats = bodyFacing.sample(posedCats, visualTime, { reducedMotion: paused });
   lastVisualCats = visualCats;
   quietGestures.prune(new Set(visualCats.filter(cat=>!cat.concealed).map(cat=>cat.id)));
   writeVisibility(visibilityCounts(positions, visualCats));
@@ -657,7 +635,24 @@ async function updatePositions() {
 }
 
 function weather(t) {
-  paintRainScene(ctx,t,rain,roadWetness,report,currentLight,W,H,{compact:narrowScene});
+  if (rain < .01) return;
+  ctx.save();
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = `rgba(219,230,237,${.18+rain*.37})`;
+  ctx.beginPath();
+  const wind=Number.isFinite(report?.windSpeed)&&Number.isFinite(report?.windDirection)?
+    -Math.sin(report.windDirection*Math.PI/180)*Math.min(1,report.windSpeed/26):0;
+  const density=Math.round(70+170*rain);
+  for (let i=0; i<density; i++) {
+    const velocity = 310+(i*213 % 275);
+    const y = (i*1337 + t*velocity) % (H+60)-30;
+    const x = (i*1379 + Math.floor((i*1337+t*velocity)/(H+60))*143+y*.14) % (W+40);
+    ctx.moveTo(x,y);
+    ctx.lineTo(x+.8+wind*5,y+12+(i%8));
+  }
+  ctx.stroke();
+  ctx.restore();
+  puddleRipples(ctx,t,rain,roadWetness,{night:currentLight.night,diffuse:currentLight.visual.diffuse});
 }
 
 function render() {

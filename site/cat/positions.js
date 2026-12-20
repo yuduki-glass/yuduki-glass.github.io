@@ -17,7 +17,6 @@ function legacyZone(x, y) {
   return null;
 }
 const actions = new Set(['still', 'walk', 'sit', 'sleep', 'sniff', 'crawl', 'groom']);
-const renderActions = new Set(['REST', 'EXPLORE', 'FORAGE']);
 const layers = new Set(['street', 'wall', 'behindWall']);
 
 export function decodeSnapshot(snapshot, now = Date.now()) {
@@ -67,7 +66,6 @@ export function decodeSnapshot(snapshot, now = Date.now()) {
     mapped.push({
       id, sprite, zone, x, y, facing, action: action === 'walk' ? 'still' : action,
       sourceAction: action, layer,
-      ...(useZones && renderActions.has(cat.renderAction) ? { renderAction: cat.renderAction } : {}),
     });
   }
   return { status: 'available', stateAt, expiresAt, cats: mapped.sort((a,b) => a.y - b.y) };

@@ -1,5 +1,7 @@
 import { forecastSite } from './lighting.js?v=1';
 
+import { precipPhase } from './snow-scene.mjs?v=1';
+
 const weekdayFormat = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', weekday: 'short' });
 const clockFormat = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -28,7 +30,7 @@ const endpoint = 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams
   latitude: String(forecastSite.latitude),
   longitude: String(forecastSite.longitude),
   daily: 'sunrise,sunset',
-  hourly: 'rain,showers,weather_code,precipitation_probability,temperature_2m,relative_humidity_2m,cloud_cover,wind_speed_10m,wind_direction_10m',
+  hourly: 'snowfall,snow_depth,rain,showers,weather_code,precipitation_probability,temperature_2m,relative_humidity_2m,cloud_cover,wind_speed_10m,wind_direction_10m',
   past_days: '1',
   timezone: 'Asia/Tokyo',
   forecast_days: '2',
@@ -81,17 +83,36 @@ export function decodeConditions(payload, { targetAt, fetchedAt }) {
   if (![code,temperature,rain,showers].every(Number.isFinite)) {
     throw new Error('incomplete_target');
   }
+  // Optional fields: accept only documented units. Old cached responses
+  // retain categorical snow but not a fabricated accumulation.
+  const units = payload.hourly_units ?? {};
+  const nonNegative = (field,index,unit) => {
+    const v = hourly[field]?.[index];
+    return units[field] === unit && Number.isFinite(v) && v >= 0 ? v : null;
+  };
+  const snowAt = i => nonNegative('snowfall',i,'cm');
+  const depthAt = i => nonNegative('snow_depth',i,'m');
+  const liquidAt = i => nonNegative('rain',i,'mm');
+  const a = depthAt(earlier), b = depthAt(later);
+  const snowDepthCm = a === null || b === null ? null : (a+(b-a)*weight)*100;
+  const snowLiquidRainMm = liquidAt(nearest);
+  const snowfallCm = snowAt(nearest);
+  const snowDepthHistory = hours.flatMap((at,i) =>
+    Number.isFinite(at) && at <= forecastAt && forecastAt-at <= 6*3600000 ?
+      [{at,depthCm:depthAt(i) === null ? null : depthAt(i)*100,temperature:hourly.temperature_2m?.[i]}] : []);
   // Hourly totals refer to the interval ending at each timestamp.
   const roadHours = hours.flatMap((end,index) => {
     const rain = hourly.rain?.[index], showers = hourly.showers?.[index];
     if (!Number.isFinite(end) || end-3600000 >= forecastAt || forecastAt-end > 18*3600000) return [];
     const weatherAt = field => Number.isFinite(hourly[field]?.[index]) ? hourly[field][index] : undefined;
     if (!Number.isFinite(rain) || !Number.isFinite(showers)) return [];
-    return [{ end, amount:rain+showers,
+    const kind=precipPhase(hourly.weather_code?.[index],snowAt(index),liquidAt(index)).phase;
+    const liquid=kind==='snow' || kind==='sleet' ? rain : rain+showers;
+    return [{ end, amount:liquid,
       temperature:weatherAt('temperature_2m'), humidity:weatherAt('relative_humidity_2m'),
       windSpeed:weatherAt('wind_speed_10m'), cloudCover:weatherAt('cloud_cover') }];
   });
-  return { date:forecast.date, time:forecast.label, forecastAt, fetchedAt, source, roadHours,
+  return { snowfallCm,snowDepthCm,snowLiquidRainMm,snowDepthHistory, date:forecast.date, time:forecast.label, forecastAt, fetchedAt, source, roadHours,
     sunrise:hourOf(sunrise), sunset:hourOf(sunset), code, temperature, humidity,
     precipitationProbability, rain, showers, cloudCover:interpolate('cloud_cover'),
     windSpeed:interpolate('wind_speed_10m'), windDirection:hourly.wind_direction_10m?.[nearest] };

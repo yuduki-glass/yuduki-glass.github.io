@@ -1,3 +1,5 @@
+import { snowScene, paintSnowflakes } from './snow-scene.mjs?v=1';
+import { paintSnowSurfaces } from './snow-surfaces.mjs?v=1';
 import {depthGroundGeometry,depthForeground,depthClips} from './scene-depth-web.mjs?v=41-web-depth';
 import respManifest from './art/resp/resp-manifest.mjs?v=39-legacy';
 import gestureManifest from './art/gesture/gesture-manifest.mjs?v=39-legacy';
@@ -23,7 +25,7 @@ import { createSpatialLife } from './spatial-life.mjs?v=35-quiet';
 import { createCosmeticExits, visibilityCounts } from './spatial-visibility.mjs?v=1';
 import { layoutVisibleCats } from './cat-layout.js?v=34-grounded';
 import { createBodyFacing } from './body-facing.mjs?v=1';
-import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=14';
+import { createWeatherReader, forecastLead, formatForecastStatus, japanClock, weatherLabel, weatherRefreshInterval } from './conditions.js?v=15';
 
 const canvas = document.querySelector('#scene');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -89,6 +91,7 @@ let previous = 0;
 let previousDraw = 0;
 let gradeMinute = -1;
 let report;
+let snow = snowScene();
 let lastWeatherAttempt = 0;
 let weatherRequest;
 const readWeather = createWeatherReader();
@@ -227,7 +230,7 @@ function paintWetSurfaces(light) {
 
 function composePlate(light) {
   const raining = rainTarget() > 0;
-  const wetness = roadWetness=roadMoisture(report);
+  const wetness = roadWetness=Math.max(roadMoisture(report), snow.melt);
   const gloss = smooth(wetness);
   const { flowers, byBand, lightPatches, matteRoad } = scenery;
   for (const [band, alpha] of [[2,1],[1,light.day],[0,light.dusk*.48]]) {
@@ -285,6 +288,7 @@ function composePlate(light) {
     plate.fillRect(0,0,W,H);
     plate.restore();
   }
+  paintSnowSurfaces(plate,snow,light);
   refreshFoliageMotion(foliage,background,scale,canvas.height/H);
 }
 
@@ -663,8 +667,10 @@ function render() {
   ctx.drawImage(background,0,0,W,H);
   drawClouds(elapsed,currentLight);
   if (!paused) drawFoliageMotion(ctx,foliage,elapsed,report);
+  paintSnowflakes(ctx,snow,currentLight,elapsed,W,H,{compact:narrowScene,foreground:false});
   drawVisibleCats(currentLight);
   weather(elapsed);
+  paintSnowflakes(ctx,snow,currentLight,elapsed,W,H,{compact:narrowScene});
 }
 
 function frame(now) {
@@ -696,6 +702,8 @@ function stop() {
 
 function rainTarget() {
   if (!report || Math.abs(Date.now()+forecastLead-report.forecastAt) >= 45*60000) return 0;
+  if (snow.phase === 'snow') return 0;
+  if (snow.phase === 'sleet') return Math.min(.45,.12+(report.snowLiquidRainMm ?? 0)*.4);
   const label = weatherLabel(report.code);
   return Math.min(1, (report.rain + report.showers) * 2 + (label === '雨' || label === '雷雨' ? .4 : 0));
 }
@@ -716,6 +724,8 @@ async function updateWeather() {
   try {
     const result = await weatherRequest;
     report = result.report;
+    snow = snowScene(report);
+    gradeMinute = -1;
     updateClock();
     conditions.textContent = formatForecastStatus(result);
     conditions.dataset.forecastState = result.status;
